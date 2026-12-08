@@ -258,7 +258,7 @@ SettingsUI.new = function(env)
 
         -- АВТО-ЗАГРУЗКА -------------------------------------------------------
         local placeCard = widgets.card(scroll, {
-            Size = UDim2.new(1, 0, 0, 306),
+            Size = UDim2.new(1, 0, 0, 340),
             Position = UDim2.new(0, 0, 0, 658),
         })
         cardTitle("АВТО-ЗАГРУЗКА И МЕСТО", 8)
@@ -384,11 +384,37 @@ SettingsUI.new = function(env)
             Position = UDim2.new(0, 12, 0, 238),
             TextSize = 10,
         })
+        local compat = widgets.button(placeCard, "Совместимость экзекьютора", {
+            BackgroundColor3 = theme.panelAlt,
+            Size = UDim2.new(1, -24, 0, 24),
+            Position = UDim2.new(0, 12, 0, 272),
+            TextSize = 10,
+        })
+        compat.MouseButton1Click:Connect(function()
+            local lines = {}
+            local name, version = "?", "?"
+            if type(identifyexecutor) == "function" then
+                pcall(function()
+                    name, version = identifyexecutor()
+                end)
+            end
+            lines[#lines + 1] = string.format("экзекьютор: %s %s", tostring(name), tostring(version))
+            local caps = ctx.lobby.clickCapabilities()
+            lines[#lines + 1] = string.format("firesignal: %s", tostring(caps.firesignal))
+            lines[#lines + 1] = string.format("getconnections: %s", tostring(caps.getconnections))
+            lines[#lines + 1] = string.format("VirtualInputManager: %s", tostring(caps.virtualInput))
+            lines[#lines + 1] = string.format("queue_on_teleport: %s", tostring(type(queue_on_teleport) == "function"))
+            lines[#lines + 1] = string.format("writefile: %s", tostring(type(writefile) == "function"))
+            for _, line in ipairs(ctx.lobby.describeButtons(6)) do
+                lines[#lines + 1] = "кнопка " .. line
+            end
+            self.showScan(ctx, { numbers = {}, remotes = {}, hud = {} }, lines)
+        end)
 
         -- ДАННЫЕ --------------------------------------------------------------
         local dataCard = widgets.card(scroll, {
             Size = UDim2.new(1, 0, 0, 140),
-            Position = UDim2.new(0, 0, 0, 974),
+            Position = UDim2.new(0, 0, 0, 1008),
         })
         cardTitle("ДАННЫЕ", 8)
         self.refs.accountRow = widgets.label(dataCard, "аккаунт: —", {
@@ -430,7 +456,7 @@ SettingsUI.new = function(env)
             TextSize = 10,
         })
 
-        scroll.CanvasSize = UDim2.new(0, 0, 0, 1130)
+        scroll.CanvasSize = UDim2.new(0, 0, 0, 1164)
         return scroll
     end
 

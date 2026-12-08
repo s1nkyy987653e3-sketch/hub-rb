@@ -24,7 +24,7 @@ local function newSignal(name)
     function signal:Wait()
         return nil
     end
-    function signal:Fire(...)
+    function signal:MockFire(...)
         local copy = {}
         for index, item in ipairs(self._handlers) do
             copy[index] = item
@@ -159,6 +159,16 @@ function InstanceMethods:Clone()
     return copy
 end
 
+function InstanceMethods:Activate()
+    -- В Roblox :Activate() вызывает Activated, но НЕ MouseButton1Click сразу —
+    -- клики обрабатывает движок. Поэтому здесь ничего не «нажимаем», иначе
+    -- тесты зелёные на способе, который в игре не работает.
+    local signal = self._signals and self._signals.Activated
+    if signal then
+        signal:MockFire()
+    end
+end
+
 function InstanceMethods:SetAttribute() end
 
 function InstanceMethods:GetAttribute()
@@ -168,7 +178,7 @@ end
 function InstanceMethods:Fire(eventName, ...)
     local signal = self._signals[eventName]
     if signal then
-        signal:Fire(...)
+        signal:MockFire(...)
     end
 end
 
@@ -406,8 +416,8 @@ function Mock.setup(options)
     _G.Vector2 = { new = makeVector2 }
     -- Как в экзекьюторах: firesignal шлёт сигнал от имени игры.
     _G.firesignal = function(signal, ...)
-        if signal and type(signal.Fire) == "function" then
-            signal:Fire(...)
+        if signal and type(signal.MockFire) == "function" then
+            signal:MockFire(...)
             return true
         end
         return false
@@ -432,6 +442,28 @@ function Mock.setup(options)
     _G.Color3 = { fromRGB = function(r, g, b)
         return { R = (r or 0) / 255, G = (g or 0) / 255, B = (b or 0) / 255 }
     end }
+
+    -- Виртуальный ввод: как в настоящем Roblox, клик по координатам попадает
+    -- в элемент интерфейса под курсором.
+    Mock.absoluteGui = {}
+    local virtualInput = Mock.newInstance("VirtualInputManager", "VirtualInputManager")
+    rawset(virtualInput, "SendMouseButtonEvent", function(_, x, y, button, down)
+        if not down then
+            return
+        end
+        for _, instance in ipairs(Mock.absoluteGui) do
+            local position = instance.AbsolutePosition
+            local size = instance.AbsoluteSize
+            if position and size and x >= position.X and x <= position.X + size.X
+                and y >= position.Y and y <= position.Y + size.Y then
+                local signal = instance.MouseButton1Click
+                if signal and type(signal.MockFire) == "function" then
+                    signal:MockFire()
+                    return
+                end
+            end
+        end
+    end)
 
     -- Игровое дерево -----------------------------------------------------------
     local playerGui = Mock.newInstance("PlayerGui", "PlayerGui")
@@ -487,6 +519,7 @@ function Mock.setup(options)
         UserInputService = Mock.newInstance("UserInputService", "UserInputService"),
         TeleportService = Mock.newInstance("TeleportService", "TeleportService"),
         MarketplaceService = Mock.newInstance("MarketplaceService", "MarketplaceService"),
+        VirtualInputManager = virtualInput,
     }
 
     _G.game = {
