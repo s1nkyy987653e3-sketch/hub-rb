@@ -1,5 +1,5 @@
 --[[
-  TDS Hub  v1.2.1
+  TDS Hub  v1.2.2
   ------------------------------------------------------------------
   Хабы для Tower Defense Simulator: авто-загрузка после телепорта,
   живой баланс монет/гемов, статистика фарма и менеджер заказов.
@@ -127,7 +127,7 @@ MODULE_DEFS['version'] = function(require)
 local Info = {}
 
 Info.name = "TDS Hub"
-Info.version = "1.2.1"
+Info.version = "1.2.2"
 Info.repo = "s1nkyy987653e3-sketch/hub-rb"
 Info.url = "https://raw.githubusercontent.com/s1nkyy987653e3-sketch/hub-rb/main/release/TDSHub.lua"
 Info.channel = "main"
@@ -2814,47 +2814,98 @@ Lobby.new = function(env)
         return nil, nil
     end
 
+    -- Какие способы клика доступны в этом экзекьюторе.
+    function self.clickCapabilities()
+        local caps = {}
+        caps.firesignal = type(firesignal) == "function"
+        caps.getconnections = type(getconnections) == "function"
+        caps.virtualInput = false
+        pcall(function()
+            caps.virtualInput = game:GetService("VirtualInputManager") ~= nil
+        end)
+        caps.mouse1click = type(mouse1click) == "function" or type(mouse1click) == nil
+        return caps
+    end
+
+    local function centre(button)
+        local okPos, position = pcall(function()
+            return button.AbsolutePosition
+        end)
+        local okSize, size = pcall(function()
+            return button.AbsoluteSize
+        end)
+        if not okPos or position == nil then
+            return nil, nil
+        end
+        local halfX = (okSize and size and size.X or 0) / 2
+        local halfY = (okSize and size and size.Y or 0) / 2
+        return position.X + halfX, position.Y + halfY
+    end
+
+    -- Клик по кнопке игры. Порядок важен: у внешних экзекьюторов (Solara)
+    -- firesignal и getconnections отсутствуют, поэтому нужен виртуальный клик.
     local function buttonPressed(button)
         if button == nil then
             return false
         end
-        -- 1) Пробуем «человеческий» путь: виртуальный клик через mouse1click/clickdetector
-        --    не нужен — достаточно сигнала, который слушает игра.
-        local pressed = false
-        local okSignal = pcall(function()
-            if type(firesignal) == "function" then
-                firesignal(button.MouseButton1Click)
-                pressed = true
+        -- 1) firesignal — самый надёжный путь там, где он есть.
+        if type(firesignal) == "function" then
+            local ok = pcall(firesignal, button.MouseButton1Click)
+            if ok then
+                return true
             end
-        end)
-        if pressed and okSignal then
-            return true
         end
-        -- 2) getconnections (Xeno/Solara/Wave поддерживают).
-        local okConnections = pcall(function()
-            if type(getconnections) == "function" then
+        -- 2) getconnections + Fire.
+        if type(getconnections) == "function" then
+            local ok = pcall(function()
                 local connections = getconnections(button.MouseButton1Click)
                 if connections and #connections > 0 then
                     for _, connection in ipairs(connections) do
                         if type(connection.Fire) == "function" then
                             connection:Fire()
-                            pressed = true
                             return
                         end
                     end
+                    error("нет Fire")
                 end
+                error("нет соединений")
+            end)
+            if ok then
+                return true
             end
-        end)
-        if pressed and okConnections then
-            return true
         end
-        -- 3) Прямой вызов Activate у кнопки.
+        -- 3) Виртуальный клик мышью по центру кнопки.
+        local x, y = centre(button)
+        if x then
+            local ok = pcall(function()
+                local vim = game:GetService("VirtualInputManager")
+                vim:SendMouseButtonEvent(x, y, 0, true, game, 1)
+                vim:SendMouseButtonEvent(x, y, 0, false, game, 1)
+            end)
+            if ok then
+                return true
+            end
+            -- 4) Классические mouse1click + mousemoveabs.
+            local okMouse = pcall(function()
+                if type(mousemoveabs) == "function" then
+                    mousemoveabs(x, y)
+                end
+                if type(mouse1click) == "function" then
+                    mouse1click()
+                end
+            end)
+            if okMouse and (type(mouse1click) == "function") then
+                return true
+            end
+        end
+        -- 5) Последняя попытка — Activate.
         local okActivate = pcall(function()
             button:Activate()
-            pressed = true
         end)
-        return pressed and okActivate
+        return okActivate
     end
+
+    self.clickButton = buttonPressed
 
     -- Совместимость со старым кодом: просто нажать «играть».
     function self.pressPlay()
@@ -5250,7 +5301,7 @@ SettingsUI.new = function(env)
 
         -- АВТО-ЗАГРУЗКА -------------------------------------------------------
         local placeCard = widgets.card(scroll, {
-            Size = UDim2.new(1, 0, 0, 306),
+            Size = UDim2.new(1, 0, 0, 340),
             Position = UDim2.new(0, 0, 0, 658),
         })
         cardTitle("АВТО-ЗАГРУЗКА И МЕСТО", 8)
@@ -5376,11 +5427,37 @@ SettingsUI.new = function(env)
             Position = UDim2.new(0, 12, 0, 238),
             TextSize = 10,
         })
+        local compat = widgets.button(placeCard, "Совместимость экзекьютора", {
+            BackgroundColor3 = theme.panelAlt,
+            Size = UDim2.new(1, -24, 0, 24),
+            Position = UDim2.new(0, 12, 0, 272),
+            TextSize = 10,
+        })
+        compat.MouseButton1Click:Connect(function()
+            local lines = {}
+            local name, version = "?", "?"
+            if type(identifyexecutor) == "function" then
+                pcall(function()
+                    name, version = identifyexecutor()
+                end)
+            end
+            lines[#lines + 1] = string.format("экзекьютор: %s %s", tostring(name), tostring(version))
+            local caps = ctx.lobby.clickCapabilities()
+            lines[#lines + 1] = string.format("firesignal: %s", tostring(caps.firesignal))
+            lines[#lines + 1] = string.format("getconnections: %s", tostring(caps.getconnections))
+            lines[#lines + 1] = string.format("VirtualInputManager: %s", tostring(caps.virtualInput))
+            lines[#lines + 1] = string.format("queue_on_teleport: %s", tostring(type(queue_on_teleport) == "function"))
+            lines[#lines + 1] = string.format("writefile: %s", tostring(type(writefile) == "function"))
+            for _, line in ipairs(ctx.lobby.describeButtons(6)) do
+                lines[#lines + 1] = "кнопка " .. line
+            end
+            self.showScan(ctx, { numbers = {}, remotes = {}, hud = {} }, lines)
+        end)
 
         -- ДАННЫЕ --------------------------------------------------------------
         local dataCard = widgets.card(scroll, {
             Size = UDim2.new(1, 0, 0, 140),
-            Position = UDim2.new(0, 0, 0, 974),
+            Position = UDim2.new(0, 0, 0, 1008),
         })
         cardTitle("ДАННЫЕ", 8)
         self.refs.accountRow = widgets.label(dataCard, "аккаунт: —", {
@@ -5422,7 +5499,7 @@ SettingsUI.new = function(env)
             TextSize = 10,
         })
 
-        scroll.CanvasSize = UDim2.new(0, 0, 0, 1130)
+        scroll.CanvasSize = UDim2.new(0, 0, 0, 1164)
         return scroll
     end
 

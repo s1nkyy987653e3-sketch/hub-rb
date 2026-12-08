@@ -247,47 +247,98 @@ Lobby.new = function(env)
         return nil, nil
     end
 
+    -- Какие способы клика доступны в этом экзекьюторе.
+    function self.clickCapabilities()
+        local caps = {}
+        caps.firesignal = type(firesignal) == "function"
+        caps.getconnections = type(getconnections) == "function"
+        caps.virtualInput = false
+        pcall(function()
+            caps.virtualInput = game:GetService("VirtualInputManager") ~= nil
+        end)
+        caps.mouse1click = type(mouse1click) == "function" or type(mouse1click) == nil
+        return caps
+    end
+
+    local function centre(button)
+        local okPos, position = pcall(function()
+            return button.AbsolutePosition
+        end)
+        local okSize, size = pcall(function()
+            return button.AbsoluteSize
+        end)
+        if not okPos or position == nil then
+            return nil, nil
+        end
+        local halfX = (okSize and size and size.X or 0) / 2
+        local halfY = (okSize and size and size.Y or 0) / 2
+        return position.X + halfX, position.Y + halfY
+    end
+
+    -- Клик по кнопке игры. Порядок важен: у внешних экзекьюторов (Solara)
+    -- firesignal и getconnections отсутствуют, поэтому нужен виртуальный клик.
     local function buttonPressed(button)
         if button == nil then
             return false
         end
-        -- 1) Пробуем «человеческий» путь: виртуальный клик через mouse1click/clickdetector
-        --    не нужен — достаточно сигнала, который слушает игра.
-        local pressed = false
-        local okSignal = pcall(function()
-            if type(firesignal) == "function" then
-                firesignal(button.MouseButton1Click)
-                pressed = true
+        -- 1) firesignal — самый надёжный путь там, где он есть.
+        if type(firesignal) == "function" then
+            local ok = pcall(firesignal, button.MouseButton1Click)
+            if ok then
+                return true
             end
-        end)
-        if pressed and okSignal then
-            return true
         end
-        -- 2) getconnections (Xeno/Solara/Wave поддерживают).
-        local okConnections = pcall(function()
-            if type(getconnections) == "function" then
+        -- 2) getconnections + Fire.
+        if type(getconnections) == "function" then
+            local ok = pcall(function()
                 local connections = getconnections(button.MouseButton1Click)
                 if connections and #connections > 0 then
                     for _, connection in ipairs(connections) do
                         if type(connection.Fire) == "function" then
                             connection:Fire()
-                            pressed = true
                             return
                         end
                     end
+                    error("нет Fire")
                 end
+                error("нет соединений")
+            end)
+            if ok then
+                return true
             end
-        end)
-        if pressed and okConnections then
-            return true
         end
-        -- 3) Прямой вызов Activate у кнопки.
+        -- 3) Виртуальный клик мышью по центру кнопки.
+        local x, y = centre(button)
+        if x then
+            local ok = pcall(function()
+                local vim = game:GetService("VirtualInputManager")
+                vim:SendMouseButtonEvent(x, y, 0, true, game, 1)
+                vim:SendMouseButtonEvent(x, y, 0, false, game, 1)
+            end)
+            if ok then
+                return true
+            end
+            -- 4) Классические mouse1click + mousemoveabs.
+            local okMouse = pcall(function()
+                if type(mousemoveabs) == "function" then
+                    mousemoveabs(x, y)
+                end
+                if type(mouse1click) == "function" then
+                    mouse1click()
+                end
+            end)
+            if okMouse and (type(mouse1click) == "function") then
+                return true
+            end
+        end
+        -- 5) Последняя попытка — Activate.
         local okActivate = pcall(function()
             button:Activate()
-            pressed = true
         end)
-        return pressed and okActivate
+        return okActivate
     end
+
+    self.clickButton = buttonPressed
 
     -- Совместимость со старым кодом: просто нажать «играть».
     function self.pressPlay()

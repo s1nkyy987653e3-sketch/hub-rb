@@ -174,9 +174,9 @@ T.test("горячая клавиша переключает окно", function
     local api = bootRelease({})
     local hub = api.hub
     local input = Mock.services.UserInputService
-    input.InputBegan:Fire({ KeyCode = Enum.KeyCode.RightShift, UserInputType = Enum.UserInputType.Keyboard }, false)
+    input.InputBegan:MockFire({ KeyCode = Enum.KeyCode.RightShift, UserInputType = Enum.UserInputType.Keyboard }, false)
     assert(hub.window.visible == false, "окно скрылось")
-    input.InputBegan:Fire({ KeyCode = Enum.KeyCode.RightShift, UserInputType = Enum.UserInputType.Keyboard }, false)
+    input.InputBegan:MockFire({ KeyCode = Enum.KeyCode.RightShift, UserInputType = Enum.UserInputType.Keyboard }, false)
     assert(hub.window.visible == true, "окно вернулось")
 end)
 
@@ -455,18 +455,18 @@ T.test("кнопка-шарик не открывает окно после пе
     window.setMinimized(true)
     local bubble = window.bubble
     local before = bubble.Position.X.Offset
-    bubble.InputBegan:Fire({ UserInputType = Enum.UserInputType.MouseButton1, Position = Vector2.new(10, 10) })
-    bubble.InputChanged:Fire({ UserInputType = Enum.UserInputType.MouseMovement, Position = Vector2.new(60, 40) })
-    Mock.services.UserInputService.InputChanged:Fire({ UserInputType = Enum.UserInputType.MouseMovement, Position = Vector2.new(60, 40) })
-    bubble.InputEnded:Fire({ UserInputType = Enum.UserInputType.MouseButton1, Position = Vector2.new(60, 40) })
-    bubble.MouseButton1Click:Fire()
+    bubble.InputBegan:MockFire({ UserInputType = Enum.UserInputType.MouseButton1, Position = Vector2.new(10, 10) })
+    bubble.InputChanged:MockFire({ UserInputType = Enum.UserInputType.MouseMovement, Position = Vector2.new(60, 40) })
+    Mock.services.UserInputService.InputChanged:MockFire({ UserInputType = Enum.UserInputType.MouseMovement, Position = Vector2.new(60, 40) })
+    bubble.InputEnded:MockFire({ UserInputType = Enum.UserInputType.MouseButton1, Position = Vector2.new(60, 40) })
+    bubble.MouseButton1Click:MockFire()
     assert(bubble.Position.X.Offset ~= before, "кнопка сдвинулась: " .. before .. " -> " .. bubble.Position.X.Offset)
     assert(window.minimized == true, "после перетаскивания окно не открылось")
 
     -- А обычный клик открывает.
-    bubble.InputBegan:Fire({ UserInputType = Enum.UserInputType.MouseButton1, Position = Vector2.new(10, 10) })
-    bubble.InputEnded:Fire({ UserInputType = Enum.UserInputType.MouseButton1, Position = Vector2.new(10, 10) })
-    bubble.MouseButton1Click:Fire()
+    bubble.InputBegan:MockFire({ UserInputType = Enum.UserInputType.MouseButton1, Position = Vector2.new(10, 10) })
+    bubble.InputEnded:MockFire({ UserInputType = Enum.UserInputType.MouseButton1, Position = Vector2.new(10, 10) })
+    bubble.MouseButton1Click:MockFire()
     assert(window.minimized == false, "клик развернул окно")
 end)
 
@@ -483,15 +483,15 @@ T.test("окно перетаскивается за шапку", function()
     end
     assert(handle, "нашлась ручка перетаскивания")
     local startX = window.root.Position.X.Offset
-    handle.InputBegan:Fire({ UserInputType = Enum.UserInputType.MouseButton1, Position = Vector2.new(100, 100) })
-    Mock.services.UserInputService.InputChanged:Fire({
+    handle.InputBegan:MockFire({ UserInputType = Enum.UserInputType.MouseButton1, Position = Vector2.new(100, 100) })
+    Mock.services.UserInputService.InputChanged:MockFire({
         UserInputType = Enum.UserInputType.MouseMovement,
         Position = Vector2.new(180, 160),
     })
     assert(window.root.Position.X.Offset == startX + 80,
         string.format("окно сдвинулось по X: %s -> %s (ручка %s)", tostring(startX),
             tostring(window.root.Position.X.Offset), tostring(handle and handle.Name)))
-    handle.InputEnded:Fire({ UserInputType = Enum.UserInputType.MouseButton1, Position = Vector2.new(180, 160) })
+    handle.InputEnded:MockFire({ UserInputType = Enum.UserInputType.MouseButton1, Position = Vector2.new(180, 160) })
 end)
 
 T.test("кнопки в «Фарм» действительно срабатывают", function()
@@ -505,11 +505,11 @@ T.test("кнопки в «Фарм» действительно срабатыв
         end
     end
     assert(buttons["Обновить баланс"], "кнопка обновления есть")
-    buttons["Обновить баланс"].MouseButton1Click:Fire()
+    buttons["Обновить баланс"].MouseButton1Click:MockFire()
     assert(buttons["Играть сейчас"], "кнопка игры есть")
-    buttons["Играть сейчас"].MouseButton1Click:Fire()
+    buttons["Играть сейчас"].MouseButton1Click:MockFire()
     assert(buttons["Свернуть в кнопку"], "кнопка сворачивания есть")
-    buttons["Свернуть в кнопку"].MouseButton1Click:Fire()
+    buttons["Свернуть в кнопку"].MouseButton1Click:MockFire()
     assert(hub.window.minimized, "окно свернулось по кнопке")
 end)
 
@@ -532,7 +532,7 @@ T.test("переключатель тикетов в «Фарм» меняет �
     end
     assert(toggleButton, "переключатель найден")
     local before = hub.config.ui.useTickets
-    toggleButton.MouseButton1Click:Fire()
+    toggleButton.MouseButton1Click:MockFire()
     assert(hub.config.ui.useTickets == not before, "настройка переключилась")
 end)
 
@@ -755,19 +755,26 @@ T.test("вход в игру нажимает режим и Play", function()
     local hub = api.hub
     local playerGui = Mock.playerGui
 
+    -- Кнопки без firesignal/getconnections нажимаются виртуальным кликом,
+    -- поэтому им нужны координаты и регистрация «на экране».
     local presses = {}
     local mode = Mock.newInstance("TextButton", "NormalButton")
     mode.Text = "Normal"
     mode.Parent = playerGui
+    rawset(mode, "AbsolutePosition", Vector2.new(40, 40))
+    rawset(mode, "AbsoluteSize", Vector2.new(120, 40))
     mode.MouseButton1Click:Connect(function()
         presses[#presses + 1] = "mode"
     end)
     local play = Mock.newInstance("TextButton", "PlayButton")
     play.Text = "Play"
     play.Parent = playerGui
+    rawset(play, "AbsolutePosition", Vector2.new(40, 100))
+    rawset(play, "AbsoluteSize", Vector2.new(120, 40))
     play.MouseButton1Click:Connect(function()
         presses[#presses + 1] = "play"
     end)
+    Mock.absoluteGui = { mode, play }
 
     local ok = hub.autoplay.tryPlay(true)
     assert(ok, "вход выполнен")
@@ -784,9 +791,12 @@ T.test("в матче кнопка «в игру» нажимает Ready", func
     local ready = Mock.newInstance("TextButton", "ReadyButton")
     ready.Text = "Ready"
     ready.Parent = playerGui
+    rawset(ready, "AbsolutePosition", Vector2.new(60, 60))
+    rawset(ready, "AbsoluteSize", Vector2.new(140, 40))
     ready.MouseButton1Click:Connect(function()
         pressed = true
     end)
+    Mock.absoluteGui = { ready }
     local ok, reason = hub.autoplay.tryPlay(true)
     assert(pressed, "Ready нажат (" .. tostring(reason) .. ")")
 end)
@@ -888,6 +898,46 @@ T.test("иконки валют нарисованы фигурами, а не �
         end
     end
     assert(icons >= 6, "иконок нарисовано: " .. icons)
+end)
+
+-- Solara: firesignal и getconnections отсутствуют (sUNC 59%). Хаб должен
+-- нажимать кнопки через VirtualInputManager, иначе вход в игру не работает.
+T.test("вход работает без firesignal и getconnections (как в Solara)", function()
+    local api = bootRelease({ placeId = 111, gameName = "TDS Lobby" })
+    -- Solara: этих функций нет вовсе. Убираем ПОСЛЕ запуска, потому что мок
+    -- создаёт их в Mock.setup.
+    local savedFiresignal = rawget(_G, "firesignal")
+    local savedConnections = rawget(_G, "getconnections")
+    _G.firesignal = nil
+    _G.getconnections = nil
+    local hub = api.hub
+    local playerGui = Mock.playerGui
+    local pressed = false
+
+    local play = Mock.newInstance("TextButton", "PlayButton")
+    play.Text = "Play"
+    play.Parent = playerGui
+    rawset(play, "AbsolutePosition", Vector2.new(100, 100))
+    rawset(play, "AbsoluteSize", Vector2.new(200, 40))
+    play.MouseButton1Click:Connect(function()
+        pressed = true
+    end)
+    Mock.absoluteGui = { play }
+
+    local ok, reason = hub.autoplay.tryPlay(true)
+    _G.firesignal = savedFiresignal
+    _G.getconnections = savedConnections
+    Mock.absoluteGui = {}
+
+    assert(pressed, "кнопка нажата виртуальным кликом (" .. tostring(reason) .. ")")
+    assert(ok, "вход выполнен: " .. tostring(reason))
+end)
+
+T.test("хаб сообщает, какие способы клика доступны", function()
+    local api = bootRelease({})
+    local caps = api.hub.lobby.clickCapabilities()
+    assert(type(caps) == "table", "таблица способностей")
+    assert(caps.virtualInput ~= nil, "VirtualInputManager проверен")
 end)
 
 -- Запуск ---------------------------------------------------------------------
