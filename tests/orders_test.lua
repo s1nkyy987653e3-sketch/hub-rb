@@ -1,0 +1,130 @@
+-- Тесты логики заказов (запускаются на чистом Lua, без Roblox).
+local H = dofile("tests/helpers.lua")
+local Util = H.Util
+local Orders = H.Orders
+
+local T = H.newSuite("Заказы")
+
+T:test("создание заказа считает цель и итог", function()
+    local orders = Orders.new({ util = Util })
+    local order, err = orders.create({
+        name = "10k монет",
+        account = "s1nky",
+        coinsBefore = 1000,
+        gemsBefore = 50,
+        coinsGoal = 10000,
+        gemsGoal = 0,
+    })
+    assert(order, err)
+    assert(order.coinsAfter == 11000, "coinsAfter")
+    assert(order.gemsAfter == 50, "gemsAfter")
+    assert(order.status == "draft", "status")
+end)
+
+T:test("пустое имя и нулевая цель отклоняются", function()
+    local orders = Orders.new({ util = Util })
+    local order, err = orders.create({ name = "   ", coinsGoal = 10 })
+    assert(order == nil and err ~= nil, "ожидалась ошибка имени")
+    order, err = orders.create({ name = "пусто", coinsGoal = 0, gemsGoal = 0 })
+    assert(order == nil and err ~= nil, "ожидалась ошибка цели")
+end)
+
+T:test("до принятия заработок в заказ не идёт", function()
+    local orders = Orders.new({ util = Util })
+    local order = orders.create({ name = "a", coinsBefore = 0, coinsGoal = 100 })
+    assert(orders.applyDelta(500, 0) == false)
+    assert(order.coinsEarned == 0)
+end)
+
+T:test("после принятия заработок суммируется и закрывает заказ", function()
+    local orders = Orders.new({ util = Util })
+    local order = orders.create({ name = "b", coinsBefore = 1000, coinsGoal = 1000 })
+    assert(orders.accept(order.id))
+    orders.applyDelta(400, 0)
+    assert(order.coinsEarned == 400, "первый дельта")
+    assert(order.status == "active")
+    orders.applyDelta(600, 0)
+    assert(order.coinsEarned == 1000, "сумма")
+    assert(order.status == "done", "заказ должен закрыться")
+    assert(orders.progress(order) == 100)
+end)
+
+T:test("отмена выполнения останавливает начисление", function()
+    local orders = Orders.new({ util = Util })
+    local order = orders.create({ name = "c", coinsGoal = 1000 })
+    orders.accept(order.id)
+    orders.applyDelta(300, 0)
+    assert(orders.cancel(order.id))
+    assert(orders.applyDelta(700, 0) == false)
+    assert(order.coinsEarned == 300, "после отмены не растёт")
+    assert(order.status == "paused")
+    assert(orders.accepted() == nil)
+end)
+
+T:test("только один активный заказ, второй ставит первый на паузу", function()
+    local orders = Orders.new({ util = Util })
+    local first = orders.create({ name = "1", coinsGoal = 100 })
+    local second = orders.create({ name = "2", coinsGoal = 100 })
+    orders.accept(first.id)
+    orders.accept(second.id)
+    assert(first.status == "paused", "первый на паузе")
+    assert(second.status == "active", "второй активен")
+    orders.applyDelta(50, 0)
+    assert(first.coinsEarned == 0 and second.coinsEarned == 50)
+end)
+
+T:test("гемы и монеты считаются отдельно", function()
+    local orders = Orders.new({ util = Util })
+    local order = orders.create({ name = "d", coinsGoal = 100, gemsGoal = 10 })
+    orders.accept(order.id)
+    orders.applyDelta(100, 0)
+    assert(order.status == "active", "ещё не выполнен: гемов нет")
+    orders.applyDelta(0, 10)
+    assert(order.status == "done", "теперь выполнен")
+end)
+
+T:test("остаток и прогресс", function()
+    local orders = Orders.new({ util = Util })
+    local order = orders.create({ name = "e", coinsGoal = 200, gemsGoal = 100 })
+    orders.accept(order.id)
+    orders.applyDelta(100, 50)
+    local left = orders.remaining(order)
+    assert(left.coins == 100 and left.gems == 50)
+    assert(orders.progress(order) == 50, "50%")
+end)
+
+T:test("удаление заказа и удаление активного", function()
+    local orders = Orders.new({ util = Util })
+    local order = orders.create({ name = "f", coinsGoal = 100 })
+    orders.accept(order.id)
+    assert(orders.remove(order.id))
+    assert(orders.accepted() == nil)
+    assert(#orders.list() == 0)
+end)
+
+T:test("экспорт/импорт сохраняет состояние", function()
+    local orders = Orders.new({ util = Util })
+    local order = orders.create({ name = "g", account = "nick", coinsBefore = 10, coinsGoal = 100 })
+    orders.accept(order.id)
+    orders.applyDelta(40, 0)
+    local dump = orders.export()
+
+    local restored = Orders.new({ util = Util })
+    restored.load(dump)
+    local copy = restored.accepted()
+    assert(copy ~= nil, "активный заказ восстановлен")
+    assert(copy.name == "g" and copy.coinsEarned == 40)
+    assert(restored.progress(copy) == 40)
+end)
+
+T:test("нельзя принять выполненный заказ", function()
+    local orders = Orders.new({ util = Util })
+    local order = orders.create({ name = "h", coinsGoal = 10 })
+    orders.accept(order.id)
+    orders.applyDelta(10, 0)
+    assert(order.status == "done")
+    local ok, err = orders.accept(order.id)
+    assert(ok == false and err ~= nil)
+end)
+
+return T
