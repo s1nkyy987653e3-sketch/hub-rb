@@ -501,10 +501,11 @@ App.new = function(env)
             self.updateHud()
 
             self.teleport.watch()
-            if config.autoplay.enabled then
-                pcall(function()
-                    self.teleport.registerQueueOnTeleport()
-                end)
+            if config.places.autoReload ~= false then
+                local ok, reason = self.teleport.registerQueueOnTeleport()
+                if not ok then
+                    Util.warn("queue_on_teleport недоступен (%s) — после телепорта запусти скрипт заново вручную", tostring(reason))
+                end
             end
 
             -- Цикл опроса и сохранения.

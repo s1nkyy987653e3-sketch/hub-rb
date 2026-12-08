@@ -179,6 +179,16 @@ Widgets.new = function(env)
         return frame
     end
 
+    -- Вертикальный список внутри карточки: элементы не накладываются друг на друга,
+    -- а высота карточки подстраивается сама.
+    function self.vlist(parent, padding)
+        return self.create("UIListLayout", {
+            Padding = UDim.new(0, padding or 6),
+            SortOrder = Enum.SortOrder.LayoutOrder,
+            Parent = parent,
+        })
+    end
+
     function self.divider(parent, props)
         return self.create("Frame", {
             BackgroundColor3 = theme.stroke,

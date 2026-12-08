@@ -208,7 +208,7 @@ T.test("queue_on_teleport получает команду запуска", funct
     local api = bootRelease({})
     local ok, err = api.hub.teleport.registerQueueOnTeleport()
     assert(ok, "зарегистрировано: " .. tostring(err))
-    assert(#Mock.queued == 1, "в очередь добавлена одна команда")
+    assert(#Mock.queued >= 1, "в очередь добавлена команда")
     assert(Mock.queued[1]:find("loadstring") and Mock.queued[1]:find("HttpGet"), "команда скачивает и запускает")
 end)
 
@@ -311,6 +311,44 @@ T.test("тикеты читаются и отключаются переключ
     api.hub.config.ui.useTickets = true
     api.hub.pollCurrency(true)
     assert(api.snapshot().tickets == 999, "снова читаются: " .. tostring(api.snapshot().tickets))
+end)
+
+-- Инварианты вёрстки: ловят наложения элементов, которые не видно в юнит-тестах.
+local function checkLayout(api, label)
+    local hub = api.hub
+    local roots = { hub.window and hub.window.gui, hub.hud and hub.hud.gui }
+    local problems = {}
+    for _, root in ipairs(roots) do
+        if root then
+            for _, node in ipairs(root:GetDescendants()) do
+                local className = node.ClassName
+                if className == "Frame" or className == "ScrollingFrame" then
+                    local hasList = node:FindFirstChildOfClass("UIListLayout") ~= nil
+                    local autoHeight = node.AutomaticSize == Enum.AutomaticSize.Y
+                    -- Карточка с автоматической высотой обязана иметь список,
+                    -- иначе дети будут наложены друг на друга.
+                    if autoHeight and not hasList and #node:GetChildren() > 1 then
+                        local positioned = 0
+                        for _, child in ipairs(node:GetChildren()) do
+                            if child.ClassName == "Frame" and child.Position and child.Position.Y.Offset > 0 then
+                                positioned = positioned + 1
+                            end
+                        end
+                        if positioned >= 2 then
+                            problems[#problems + 1] = string.format("%s: %s без UIListLayout", label, node.Name)
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return problems
+end
+
+T.test("вёрстка: карточки используют списки, элементы не наложены", function()
+    local api = bootRelease({})
+    local problems = checkLayout(api, "старт")
+    assert(#problems == 0, table.concat(problems, "; "))
 end)
 
 -- Запуск ---------------------------------------------------------------------

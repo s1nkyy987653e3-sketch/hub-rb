@@ -41,8 +41,10 @@ SettingsUI.new = function(env)
 
         -- Внешний вид ---------------------------------------------------------
         local look = widgets.card(scroll)
+        widgets.vlist(look, 6)
         look.LayoutOrder = 1
         widgets.label(look, "ИНТЕРФЕЙС", {
+            LayoutOrder = 1,
             Size = UDim2.new(1, 0, 0, 18),
             TextColor3 = theme.muted,
             TextSize = 11,
@@ -52,7 +54,7 @@ SettingsUI.new = function(env)
             BackgroundTransparency = 1,
             Size = UDim2.new(1, 0, 0, 0),
             AutomaticSize = Enum.AutomaticSize.Y,
-            LayoutOrder = 1,
+            LayoutOrder = 2,
         })
         widgets.create("UIListLayout", {
             Padding = UDim.new(0, 6),
@@ -80,8 +82,10 @@ SettingsUI.new = function(env)
 
         -- Валюта ---------------------------------------------------------------
         local currency = widgets.card(scroll)
+        widgets.vlist(currency, 6)
         currency.LayoutOrder = 2
         widgets.label(currency, "ВАЛЮТА (ВАЖНО ДЛЯ ТВОЕЙ ИГРЫ)", {
+            LayoutOrder = 1,
             Size = UDim2.new(1, 0, 0, 18),
             TextColor3 = theme.yellow,
             TextSize = 11,
@@ -91,7 +95,7 @@ SettingsUI.new = function(env)
             BackgroundTransparency = 1,
             Size = UDim2.new(1, 0, 0, 0),
             AutomaticSize = Enum.AutomaticSize.Y,
-            LayoutOrder = 1,
+            LayoutOrder = 2,
         })
         widgets.create("UIListLayout", {
             Padding = UDim.new(0, 6),
@@ -201,8 +205,10 @@ SettingsUI.new = function(env)
 
         -- Место / телепорт -----------------------------------------------------
         local place = widgets.card(scroll)
+        widgets.vlist(place, 6)
         place.LayoutOrder = 3
         widgets.label(place, "АВТО-ЗАГРУЗКА ХАБА", {
+            LayoutOrder = 1,
             Size = UDim2.new(1, 0, 0, 18),
             TextColor3 = theme.muted,
             TextSize = 11,
@@ -212,13 +218,23 @@ SettingsUI.new = function(env)
             BackgroundTransparency = 1,
             Size = UDim2.new(1, 0, 0, 0),
             AutomaticSize = Enum.AutomaticSize.Y,
-            LayoutOrder = 1,
+            LayoutOrder = 2,
         })
         widgets.create("UIListLayout", {
             Padding = UDim.new(0, 6),
             SortOrder = Enum.SortOrder.LayoutOrder,
             Parent = placeBody,
         })
+        self.refs.autoReload = widgets.toggle(placeBody, "Поднимать хаб после телепорта автоматически", ctx.config.places.autoReload ~= false, function(value)
+            ctx.config.places.autoReload = value
+            ctx.saveConfig()
+            if value then
+                local ok, reason = ctx.teleport.registerQueueOnTeleport()
+                if not ok then
+                    ctx.notify("queue_on_teleport: " .. tostring(reason), "warn")
+                end
+            end
+        end)
         self.refs.queueOnTeleport = widgets.toggle(placeBody, "queue_on_teleport (если поддерживается)", true, function(value)
             if value then
                 local ok, reason = ctx.teleport.registerQueueOnTeleport()
@@ -278,8 +294,10 @@ SettingsUI.new = function(env)
 
         -- Данные ---------------------------------------------------------------
         local data = widgets.card(scroll)
+        widgets.vlist(data, 6)
         data.LayoutOrder = 4
         widgets.label(data, "ДАННЫЕ", {
+            LayoutOrder = 1,
             Size = UDim2.new(1, 0, 0, 18),
             TextColor3 = theme.muted,
             TextSize = 11,
@@ -289,7 +307,7 @@ SettingsUI.new = function(env)
             BackgroundTransparency = 1,
             Size = UDim2.new(1, 0, 0, 0),
             AutomaticSize = Enum.AutomaticSize.Y,
-            LayoutOrder = 1,
+            LayoutOrder = 2,
         })
         widgets.create("UIListLayout", {
             Padding = UDim.new(0, 6),

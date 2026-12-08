@@ -27,6 +27,7 @@ OrdersUI.new = function(env)
         })
 
         local card = widgets.card(scroll)
+        widgets.vlist(card, 6)
         widgets.label(card, "НОВЫЙ ЗАКАЗ", {
             Size = UDim2.new(1, 0, 0, 18),
             TextColor3 = theme.muted,
@@ -38,7 +39,7 @@ OrdersUI.new = function(env)
             BackgroundTransparency = 1,
             Size = UDim2.new(1, 0, 0, 0),
             AutomaticSize = Enum.AutomaticSize.Y,
-            Position = UDim2.new(0, 0, 0, 22),
+            LayoutOrder = 2,
         })
         widgets.create("UIListLayout", {
             Padding = UDim.new(0, 8),
@@ -359,6 +360,7 @@ OrdersUI.new = function(env)
             BackgroundColor3 = isDone and Color3.fromRGB(24, 48, 32) or theme.card,
         })
         card.LayoutOrder = index
+        widgets.vlist(card, 6)
 
         local head = widgets.frame(card, {
             BackgroundTransparency = 1,
@@ -413,7 +415,7 @@ OrdersUI.new = function(env)
 
         local progressHolder = widgets.frame(card, {
             BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 26),
+            Size = UDim2.new(1, 0, 0, 20),
             LayoutOrder = 2,
         })
 

@@ -1,5 +1,5 @@
 --[[
-  TDS Hub  v1.0.0
+  TDS Hub  v1.0.1
   ------------------------------------------------------------------
   Хабы для Tower Defense Simulator: авто-загрузка после телепорта,
   живой баланс монет/гемов, статистика фарма и менеджер заказов.
@@ -127,7 +127,7 @@ MODULE_DEFS['version'] = function(require)
 local Info = {}
 
 Info.name = "TDS Hub"
-Info.version = "1.0.0"
+Info.version = "1.0.1"
 Info.repo = "s1nkyy987653e3-sketch/hub-rb"
 Info.url = "https://raw.githubusercontent.com/s1nkyy987653e3-sketch/hub-rb/main/release/TDSHub.lua"
 Info.channel = "main"
@@ -1071,6 +1071,8 @@ function Config.defaults()
             autoPlay = false,
             -- Если авто-определение ошибается: "auto" | "game" | "lobby".
             forceMode = "auto",
+            -- Поднимать хаб заново после телепорта (лобби <-> матч).
+            autoReload = true,
         },
 
         -- Таймеры --------------------------------------------------------------------
@@ -3008,6 +3010,16 @@ Widgets.new = function(env)
         return frame
     end
 
+    -- Вертикальный список внутри карточки: элементы не накладываются друг на друга,
+    -- а высота карточки подстраивается сама.
+    function self.vlist(parent, padding)
+        return self.create("UIListLayout", {
+            Padding = UDim.new(0, padding or 6),
+            SortOrder = Enum.SortOrder.LayoutOrder,
+            Parent = parent,
+        })
+    end
+
     function self.divider(parent, props)
         return self.create("Frame", {
             BackgroundColor3 = theme.stroke,
@@ -3563,9 +3575,11 @@ FarmTab.new = function(env)
         -- Баланс ---------------------------------------------------------------
         local balanceCard = widgets.card(scroll)
         balanceCard.LayoutOrder = 1
+        widgets.vlist(balanceCard, 6)
         local header = widgets.frame(balanceCard, {
             BackgroundTransparency = 1,
             Size = UDim2.new(1, 0, 0, 20),
+            LayoutOrder = 1,
         })
         widgets.label(header, "БАЛАНС", {
             Size = UDim2.new(0.5, 0, 1, 0),
@@ -3581,7 +3595,7 @@ FarmTab.new = function(env)
         local moneyRow = widgets.frame(balanceCard, {
             BackgroundTransparency = 1,
             Size = UDim2.new(1, 0, 0, 44),
-            Position = UDim2.new(0, 0, 0, 26),
+            LayoutOrder = 2,
         })
         local function moneyBlock(x, icon, color, caption)
             local holder = widgets.frame(moneyRow, {
@@ -3616,7 +3630,7 @@ FarmTab.new = function(env)
         local ticketsRow = widgets.frame(balanceCard, {
             BackgroundTransparency = 1,
             Size = UDim2.new(1, 0, 0, 44),
-            Position = UDim2.new(0, 0, 0, 76),
+            LayoutOrder = 3,
         })
         local ticketsHolder = widgets.frame(ticketsRow, {
             BackgroundColor3 = theme.panelAlt,
@@ -3647,6 +3661,7 @@ FarmTab.new = function(env)
         -- Статистика фарма ----------------------------------------------------
         local farmCard = widgets.card(scroll)
         farmCard.LayoutOrder = 2
+        widgets.vlist(farmCard, 6)
         widgets.label(farmCard, "ФАРМ", {
             Size = UDim2.new(1, 0, 0, 18),
             TextColor3 = theme.muted,
@@ -3657,7 +3672,7 @@ FarmTab.new = function(env)
             BackgroundTransparency = 1,
             Size = UDim2.new(1, 0, 0, 0),
             AutomaticSize = Enum.AutomaticSize.Y,
-            Position = UDim2.new(0, 0, 0, 22),
+            LayoutOrder = 2,
         })
         widgets.create("UIListLayout", {
             Padding = UDim.new(0, 2),
@@ -3675,6 +3690,7 @@ FarmTab.new = function(env)
         -- Настройки фарма -----------------------------------------------------
         local optionsCard = widgets.card(scroll)
         optionsCard.LayoutOrder = 3
+        widgets.vlist(optionsCard, 6)
         widgets.label(optionsCard, "НАСТРОЙКИ ФАРМА", {
             Size = UDim2.new(1, 0, 0, 18),
             TextColor3 = theme.muted,
@@ -3683,7 +3699,7 @@ FarmTab.new = function(env)
             BackgroundTransparency = 1,
             Size = UDim2.new(1, 0, 0, 0),
             AutomaticSize = Enum.AutomaticSize.Y,
-            Position = UDim2.new(0, 0, 0, 22),
+            LayoutOrder = 2,
         })
         widgets.create("UIListLayout", {
             Padding = UDim.new(0, 6),
@@ -3818,6 +3834,7 @@ OrdersUI.new = function(env)
         })
 
         local card = widgets.card(scroll)
+        widgets.vlist(card, 6)
         widgets.label(card, "НОВЫЙ ЗАКАЗ", {
             Size = UDim2.new(1, 0, 0, 18),
             TextColor3 = theme.muted,
@@ -3829,7 +3846,7 @@ OrdersUI.new = function(env)
             BackgroundTransparency = 1,
             Size = UDim2.new(1, 0, 0, 0),
             AutomaticSize = Enum.AutomaticSize.Y,
-            Position = UDim2.new(0, 0, 0, 22),
+            LayoutOrder = 2,
         })
         widgets.create("UIListLayout", {
             Padding = UDim.new(0, 8),
@@ -4150,6 +4167,7 @@ OrdersUI.new = function(env)
             BackgroundColor3 = isDone and Color3.fromRGB(24, 48, 32) or theme.card,
         })
         card.LayoutOrder = index
+        widgets.vlist(card, 6)
 
         local head = widgets.frame(card, {
             BackgroundTransparency = 1,
@@ -4204,7 +4222,7 @@ OrdersUI.new = function(env)
 
         local progressHolder = widgets.frame(card, {
             BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 26),
+            Size = UDim2.new(1, 0, 0, 20),
             LayoutOrder = 2,
         })
 
@@ -4354,8 +4372,10 @@ SettingsUI.new = function(env)
 
         -- Внешний вид ---------------------------------------------------------
         local look = widgets.card(scroll)
+        widgets.vlist(look, 6)
         look.LayoutOrder = 1
         widgets.label(look, "ИНТЕРФЕЙС", {
+            LayoutOrder = 1,
             Size = UDim2.new(1, 0, 0, 18),
             TextColor3 = theme.muted,
             TextSize = 11,
@@ -4365,7 +4385,7 @@ SettingsUI.new = function(env)
             BackgroundTransparency = 1,
             Size = UDim2.new(1, 0, 0, 0),
             AutomaticSize = Enum.AutomaticSize.Y,
-            LayoutOrder = 1,
+            LayoutOrder = 2,
         })
         widgets.create("UIListLayout", {
             Padding = UDim.new(0, 6),
@@ -4393,8 +4413,10 @@ SettingsUI.new = function(env)
 
         -- Валюта ---------------------------------------------------------------
         local currency = widgets.card(scroll)
+        widgets.vlist(currency, 6)
         currency.LayoutOrder = 2
         widgets.label(currency, "ВАЛЮТА (ВАЖНО ДЛЯ ТВОЕЙ ИГРЫ)", {
+            LayoutOrder = 1,
             Size = UDim2.new(1, 0, 0, 18),
             TextColor3 = theme.yellow,
             TextSize = 11,
@@ -4404,7 +4426,7 @@ SettingsUI.new = function(env)
             BackgroundTransparency = 1,
             Size = UDim2.new(1, 0, 0, 0),
             AutomaticSize = Enum.AutomaticSize.Y,
-            LayoutOrder = 1,
+            LayoutOrder = 2,
         })
         widgets.create("UIListLayout", {
             Padding = UDim.new(0, 6),
@@ -4514,8 +4536,10 @@ SettingsUI.new = function(env)
 
         -- Место / телепорт -----------------------------------------------------
         local place = widgets.card(scroll)
+        widgets.vlist(place, 6)
         place.LayoutOrder = 3
         widgets.label(place, "АВТО-ЗАГРУЗКА ХАБА", {
+            LayoutOrder = 1,
             Size = UDim2.new(1, 0, 0, 18),
             TextColor3 = theme.muted,
             TextSize = 11,
@@ -4525,13 +4549,23 @@ SettingsUI.new = function(env)
             BackgroundTransparency = 1,
             Size = UDim2.new(1, 0, 0, 0),
             AutomaticSize = Enum.AutomaticSize.Y,
-            LayoutOrder = 1,
+            LayoutOrder = 2,
         })
         widgets.create("UIListLayout", {
             Padding = UDim.new(0, 6),
             SortOrder = Enum.SortOrder.LayoutOrder,
             Parent = placeBody,
         })
+        self.refs.autoReload = widgets.toggle(placeBody, "Поднимать хаб после телепорта автоматически", ctx.config.places.autoReload ~= false, function(value)
+            ctx.config.places.autoReload = value
+            ctx.saveConfig()
+            if value then
+                local ok, reason = ctx.teleport.registerQueueOnTeleport()
+                if not ok then
+                    ctx.notify("queue_on_teleport: " .. tostring(reason), "warn")
+                end
+            end
+        end)
         self.refs.queueOnTeleport = widgets.toggle(placeBody, "queue_on_teleport (если поддерживается)", true, function(value)
             if value then
                 local ok, reason = ctx.teleport.registerQueueOnTeleport()
@@ -4591,8 +4625,10 @@ SettingsUI.new = function(env)
 
         -- Данные ---------------------------------------------------------------
         local data = widgets.card(scroll)
+        widgets.vlist(data, 6)
         data.LayoutOrder = 4
         widgets.label(data, "ДАННЫЕ", {
+            LayoutOrder = 1,
             Size = UDim2.new(1, 0, 0, 18),
             TextColor3 = theme.muted,
             TextSize = 11,
@@ -4602,7 +4638,7 @@ SettingsUI.new = function(env)
             BackgroundTransparency = 1,
             Size = UDim2.new(1, 0, 0, 0),
             AutomaticSize = Enum.AutomaticSize.Y,
-            LayoutOrder = 1,
+            LayoutOrder = 2,
         })
         widgets.create("UIListLayout", {
             Padding = UDim.new(0, 6),
@@ -5612,10 +5648,11 @@ App.new = function(env)
             self.updateHud()
 
             self.teleport.watch()
-            if config.autoplay.enabled then
-                pcall(function()
-                    self.teleport.registerQueueOnTeleport()
-                end)
+            if config.places.autoReload ~= false then
+                local ok, reason = self.teleport.registerQueueOnTeleport()
+                if not ok then
+                    Util.warn("queue_on_teleport недоступен (%s) — после телепорта запусти скрипт заново вручную", tostring(reason))
+                end
             end
 
             -- Цикл опроса и сохранения.

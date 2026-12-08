@@ -20,9 +20,11 @@ FarmTab.new = function(env)
         -- Баланс ---------------------------------------------------------------
         local balanceCard = widgets.card(scroll)
         balanceCard.LayoutOrder = 1
+        widgets.vlist(balanceCard, 6)
         local header = widgets.frame(balanceCard, {
             BackgroundTransparency = 1,
             Size = UDim2.new(1, 0, 0, 20),
+            LayoutOrder = 1,
         })
         widgets.label(header, "БАЛАНС", {
             Size = UDim2.new(0.5, 0, 1, 0),
@@ -38,7 +40,7 @@ FarmTab.new = function(env)
         local moneyRow = widgets.frame(balanceCard, {
             BackgroundTransparency = 1,
             Size = UDim2.new(1, 0, 0, 44),
-            Position = UDim2.new(0, 0, 0, 26),
+            LayoutOrder = 2,
         })
         local function moneyBlock(x, icon, color, caption)
             local holder = widgets.frame(moneyRow, {
@@ -73,7 +75,7 @@ FarmTab.new = function(env)
         local ticketsRow = widgets.frame(balanceCard, {
             BackgroundTransparency = 1,
             Size = UDim2.new(1, 0, 0, 44),
-            Position = UDim2.new(0, 0, 0, 76),
+            LayoutOrder = 3,
         })
         local ticketsHolder = widgets.frame(ticketsRow, {
             BackgroundColor3 = theme.panelAlt,
@@ -104,6 +106,7 @@ FarmTab.new = function(env)
         -- Статистика фарма ----------------------------------------------------
         local farmCard = widgets.card(scroll)
         farmCard.LayoutOrder = 2
+        widgets.vlist(farmCard, 6)
         widgets.label(farmCard, "ФАРМ", {
             Size = UDim2.new(1, 0, 0, 18),
             TextColor3 = theme.muted,
@@ -114,7 +117,7 @@ FarmTab.new = function(env)
             BackgroundTransparency = 1,
             Size = UDim2.new(1, 0, 0, 0),
             AutomaticSize = Enum.AutomaticSize.Y,
-            Position = UDim2.new(0, 0, 0, 22),
+            LayoutOrder = 2,
         })
         widgets.create("UIListLayout", {
             Padding = UDim.new(0, 2),
@@ -132,6 +135,7 @@ FarmTab.new = function(env)
         -- Настройки фарма -----------------------------------------------------
         local optionsCard = widgets.card(scroll)
         optionsCard.LayoutOrder = 3
+        widgets.vlist(optionsCard, 6)
         widgets.label(optionsCard, "НАСТРОЙКИ ФАРМА", {
             Size = UDim2.new(1, 0, 0, 18),
             TextColor3 = theme.muted,
@@ -140,7 +144,7 @@ FarmTab.new = function(env)
             BackgroundTransparency = 1,
             Size = UDim2.new(1, 0, 0, 0),
             AutomaticSize = Enum.AutomaticSize.Y,
-            Position = UDim2.new(0, 0, 0, 22),
+            LayoutOrder = 2,
         })
         widgets.create("UIListLayout", {
             Padding = UDim.new(0, 6),
