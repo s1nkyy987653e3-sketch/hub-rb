@@ -10,7 +10,7 @@ Widgets.new = function(env)
     local Util = env.util
     local theme = env.theme
 
-    local self = {}
+    local self = { util = Util, theme = theme }
 
     function self.create(className, props, children)
         local ok, object = pcall(Instance.new, className)
@@ -20,9 +20,13 @@ Widgets.new = function(env)
         end
         for key, value in pairs(props or {}) do
             if key ~= "Parent" then
-                pcall(function()
+                local applied, why = pcall(function()
                     object[key] = value
                 end)
+                if not applied then
+                    Util.warn("свойство %s=%s не применилось к %s: %s",
+                        tostring(key), tostring(value), tostring(className), tostring(why))
+                end
             end
         end
         for _, child in ipairs(children or {}) do
@@ -38,6 +42,23 @@ Widgets.new = function(env)
             end)
         end
         return object
+    end
+
+    -- Безопасная установка свойства Instance (в Roblox нельзя писать в объекты
+    -- произвольные поля, поэтому всё идёт только через настоящие свойства).
+    function self.set(instance, props)
+        if not instance then
+            return nil
+        end
+        for key, value in pairs(props or {}) do
+            local applied, why = pcall(function()
+                instance[key] = value
+            end)
+            if not applied then
+                Util.warn("свойство %s не применилось: %s", tostring(key), tostring(why))
+            end
+        end
+        return instance
     end
 
     function self.corner(parent, radius)
@@ -81,6 +102,7 @@ Widgets.new = function(env)
 
     function self.label(parent, text, props)
         local options = {
+            Size = UDim2.new(0, 100, 0, 16),
             BackgroundTransparency = 1,
             Font = theme.font,
             TextSize = 14,
@@ -98,6 +120,7 @@ Widgets.new = function(env)
 
     function self.button(parent, text, props)
         local options = {
+            Size = UDim2.new(0, 100, 0, 30),
             BackgroundColor3 = theme.panelAlt,
             AutoButtonColor = false,
             Font = theme.fontBold,
@@ -216,7 +239,7 @@ Widgets.new = function(env)
     -- Заголовок карточки с иконкой-слешем слева.
     function self.cardTitle(card, text, color)
         return self.label(card, text, {
-            Size = UDim2.new(1, 0, 0, 14),
+            Size = UDim2.new(1, -24, 0, 14),
             Position = UDim2.new(0, 12, 0, 8),
             TextColor3 = color or theme.muted,
             TextSize = 10,
@@ -235,6 +258,7 @@ Widgets.new = function(env)
             Position = UDim2.new(0, 12, 0, 0),
             TextSize = 12,
             TextWrapped = true,
+            TextYAlignment = Enum.TextYAlignment.Center,
         })
         local track = self.frame(row, {
             BackgroundColor3 = initial and theme.accent or theme.stroke,
@@ -268,11 +292,18 @@ Widgets.new = function(env)
                 pcall(onChange, state)
             end
         end)
-        row.setValue = function(value)
-            state = value and true or false
-            paint()
-        end
-        return row
+        local control = {
+            frame = row,
+            click = click,
+            getValue = function()
+                return state
+            end,
+            setValue = function(value)
+                state = value and true or false
+                paint()
+            end,
+        }
+        return control
     end
 
     function self.progress(parent, percent, color)
@@ -286,15 +317,22 @@ Widgets.new = function(env)
             Size = UDim2.new(Util.clamp(percent or 0, 0, 100) / 100, 0, 1, 0),
         })
         self.corner(fill, UDim.new(1, 0))
-        track.setPercent = function(value, fillColor)
-            pcall(function()
-                fill.Size = UDim2.new(Util.clamp(value or 0, 0, 100) / 100, 0, 1, 0)
-                if fillColor then
-                    fill.BackgroundColor3 = fillColor
-                end
-            end)
-        end
-        return track
+        local bar = {
+            track = track,
+            fill = fill,
+            setPercent = function(value, fillColor)
+                pcall(function()
+                    fill.Size = UDim2.new(Util.clamp(value or 0, 0, 100) / 100, 0, 1, 0)
+                    if fillColor then
+                        fill.BackgroundColor3 = fillColor
+                    end
+                end)
+            end,
+            setSize = function(size, position)
+                self.set(track, { Size = size, Position = position })
+            end,
+        }
+        return bar
     end
 
     -- Строка «подпись — значение» фиксированной высоты.
@@ -320,13 +358,16 @@ Widgets.new = function(env)
             TextSize = 12,
             Font = theme.fontBold,
         })
-        row.setValue = function(text, color)
-            pcall(function()
-                value.Text = text or "—"
-                value.TextColor3 = color or theme.text
-            end)
-        end
-        return row
+        return {
+            frame = row,
+            value = value,
+            setValue = function(text, color)
+                pcall(function()
+                    value.Text = text or "—"
+                    value.TextColor3 = color or theme.text
+                end)
+            end,
+        }
     end
 
     function self.chip(parent, text, color)
@@ -340,12 +381,19 @@ Widgets.new = function(env)
             Parent = parent,
         })
         self.corner(chip, UDim.new(1, 0))
-        chip.setColor = function(newColor)
-            pcall(function()
-                chip.BackgroundColor3 = newColor
-            end)
-        end
-        return chip
+        return {
+            frame = chip,
+            setColor = function(newColor)
+                pcall(function()
+                    chip.BackgroundColor3 = newColor
+                end)
+            end,
+            setText = function(text)
+                pcall(function()
+                    chip.Text = text
+                end)
+            end,
+        }
     end
 
     -- Поле ввода с подписью сверху; height = высота под подпись + поле.

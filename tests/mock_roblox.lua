@@ -194,13 +194,39 @@ InstanceMeta.__index = function(self, key)
     if defaults[key] ~= nil then
         return defaults[key]
     end
-    if key == "Size" then
-        return Mock.guiDefaults(rawget(self, "ClassName")) or UDim2.new(0, 0, 0, 0)
+    if key == "Size" or key == "Position" or key == "AnchorPoint" then
+        -- как в Roblox: у GuiObject эти свойства есть всегда, по умолчанию нулевые
+        return UDim2.new(0, 0, 0, 0)
     end
     return nil
 end
 
+-- Набор «настоящих» свойств: всё остальное в Roblox писать нельзя.
+Mock.knownProperties = {
+    Parent = true, Name = true, Size = true, Position = true, AnchorPoint = true,
+    BackgroundColor3 = true, BackgroundTransparency = true, BorderSizePixel = true,
+    Text = true, TextSize = true, TextColor3 = true, TextXAlignment = true,
+    TextYAlignment = true, TextWrapped = true, TextTransparency = true,
+    Font = true, Visible = true, Enabled = true, AutoButtonColor = true,
+    PlaceholderText = true, PlaceholderColor3 = true, ClearTextOnFocus = true,
+    ResetOnSpawn = true, IgnoreGuiInset = true, DisplayOrder = true,
+    ScrollBarThickness = true, CanvasSize = true, ScrollingDirection = true,
+    AutomaticSize = true, AutomaticCanvasSize = true, ClipsDescendants = true,
+    ZIndex = true, LayoutOrder = true, CornerRadius = true, Color = true,
+    Thickness = true, ApplyStrokeMode = true, PaddingTop = true, PaddingBottom = true,
+    PaddingLeft = true, PaddingRight = true, Scale = true, FillDirection = true,
+    SortOrder = true, Padding = true, UserId = true, DisplayName = true,
+    LocalPlayer = true, PlaceId = true, GetPlayers = true, InvokeServer = true,
+    FireServer = true, Character = true, ClassName = true, Value = true,
+    ScreenInsets = true, IgnoreGuiInset = true,
+}
+
 InstanceMeta.__newindex = function(self, key, value)
+    local isInternal = type(key) == "string" and string.sub(key, 1, 1) == "_"
+    if not isInternal and not Mock.knownProperties[key] then
+        error(string.format("%s не является действительным членом %s",
+            tostring(key), tostring(rawget(self, "ClassName"))), 2)
+    end
     if key == "Parent" then
         local old = rawget(self, "Parent")
         if old and old._children then
@@ -231,13 +257,10 @@ Mock.propertyDefaults = {
     ZIndex = 1,
 }
 
--- В Roblox у любого GuiObject есть Size (по умолчанию 0,0), а у фреймов он не
--- появляется сам. Даём дефолт, чтобы проверки размеров были осмысленными.
-function Mock.guiDefaults(className)
-    if className == "Frame" or className == "ScrollingFrame" or className == "TextButton"
-        or className == "TextLabel" or className == "TextBox" or className == "ImageButton" then
-        return UDim2.new(0, 100, 0, 50)
-    end
+-- ВАЖНО: как в настоящем Roblox у GuiObject по умолчанию Size = (0,0). Раньше мок
+-- подставлял 100x50, из-за этого «схлопнутые» элементы выглядели нормально
+-- и баг с пустыми вкладками проходил тесты незамеченным.
+function Mock.guiDefaults(_className)
     return nil
 end
 

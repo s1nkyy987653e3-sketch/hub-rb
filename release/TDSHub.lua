@@ -1,5 +1,5 @@
 --[[
-  TDS Hub  v1.1.0
+  TDS Hub  v1.1.1
   ------------------------------------------------------------------
   Хабы для Tower Defense Simulator: авто-загрузка после телепорта,
   живой баланс монет/гемов, статистика фарма и менеджер заказов.
@@ -127,7 +127,7 @@ MODULE_DEFS['version'] = function(require)
 local Info = {}
 
 Info.name = "TDS Hub"
-Info.version = "1.1.0"
+Info.version = "1.1.1"
 Info.repo = "s1nkyy987653e3-sketch/hub-rb"
 Info.url = "https://raw.githubusercontent.com/s1nkyy987653e3-sketch/hub-rb/main/release/TDSHub.lua"
 Info.channel = "main"
@@ -2866,7 +2866,7 @@ Widgets.new = function(env)
     local Util = env.util
     local theme = env.theme
 
-    local self = {}
+    local self = { util = Util, theme = theme }
 
     function self.create(className, props, children)
         local ok, object = pcall(Instance.new, className)
@@ -2876,9 +2876,13 @@ Widgets.new = function(env)
         end
         for key, value in pairs(props or {}) do
             if key ~= "Parent" then
-                pcall(function()
+                local applied, why = pcall(function()
                     object[key] = value
                 end)
+                if not applied then
+                    Util.warn("свойство %s=%s не применилось к %s: %s",
+                        tostring(key), tostring(value), tostring(className), tostring(why))
+                end
             end
         end
         for _, child in ipairs(children or {}) do
@@ -2894,6 +2898,23 @@ Widgets.new = function(env)
             end)
         end
         return object
+    end
+
+    -- Безопасная установка свойства Instance (в Roblox нельзя писать в объекты
+    -- произвольные поля, поэтому всё идёт только через настоящие свойства).
+    function self.set(instance, props)
+        if not instance then
+            return nil
+        end
+        for key, value in pairs(props or {}) do
+            local applied, why = pcall(function()
+                instance[key] = value
+            end)
+            if not applied then
+                Util.warn("свойство %s не применилось: %s", tostring(key), tostring(why))
+            end
+        end
+        return instance
     end
 
     function self.corner(parent, radius)
@@ -2937,6 +2958,7 @@ Widgets.new = function(env)
 
     function self.label(parent, text, props)
         local options = {
+            Size = UDim2.new(0, 100, 0, 16),
             BackgroundTransparency = 1,
             Font = theme.font,
             TextSize = 14,
@@ -2954,6 +2976,7 @@ Widgets.new = function(env)
 
     function self.button(parent, text, props)
         local options = {
+            Size = UDim2.new(0, 100, 0, 30),
             BackgroundColor3 = theme.panelAlt,
             AutoButtonColor = false,
             Font = theme.fontBold,
@@ -3072,7 +3095,7 @@ Widgets.new = function(env)
     -- Заголовок карточки с иконкой-слешем слева.
     function self.cardTitle(card, text, color)
         return self.label(card, text, {
-            Size = UDim2.new(1, 0, 0, 14),
+            Size = UDim2.new(1, -24, 0, 14),
             Position = UDim2.new(0, 12, 0, 8),
             TextColor3 = color or theme.muted,
             TextSize = 10,
@@ -3091,6 +3114,7 @@ Widgets.new = function(env)
             Position = UDim2.new(0, 12, 0, 0),
             TextSize = 12,
             TextWrapped = true,
+            TextYAlignment = Enum.TextYAlignment.Center,
         })
         local track = self.frame(row, {
             BackgroundColor3 = initial and theme.accent or theme.stroke,
@@ -3124,11 +3148,18 @@ Widgets.new = function(env)
                 pcall(onChange, state)
             end
         end)
-        row.setValue = function(value)
-            state = value and true or false
-            paint()
-        end
-        return row
+        local control = {
+            frame = row,
+            click = click,
+            getValue = function()
+                return state
+            end,
+            setValue = function(value)
+                state = value and true or false
+                paint()
+            end,
+        }
+        return control
     end
 
     function self.progress(parent, percent, color)
@@ -3142,15 +3173,22 @@ Widgets.new = function(env)
             Size = UDim2.new(Util.clamp(percent or 0, 0, 100) / 100, 0, 1, 0),
         })
         self.corner(fill, UDim.new(1, 0))
-        track.setPercent = function(value, fillColor)
-            pcall(function()
-                fill.Size = UDim2.new(Util.clamp(value or 0, 0, 100) / 100, 0, 1, 0)
-                if fillColor then
-                    fill.BackgroundColor3 = fillColor
-                end
-            end)
-        end
-        return track
+        local bar = {
+            track = track,
+            fill = fill,
+            setPercent = function(value, fillColor)
+                pcall(function()
+                    fill.Size = UDim2.new(Util.clamp(value or 0, 0, 100) / 100, 0, 1, 0)
+                    if fillColor then
+                        fill.BackgroundColor3 = fillColor
+                    end
+                end)
+            end,
+            setSize = function(size, position)
+                self.set(track, { Size = size, Position = position })
+            end,
+        }
+        return bar
     end
 
     -- Строка «подпись — значение» фиксированной высоты.
@@ -3176,13 +3214,16 @@ Widgets.new = function(env)
             TextSize = 12,
             Font = theme.fontBold,
         })
-        row.setValue = function(text, color)
-            pcall(function()
-                value.Text = text or "—"
-                value.TextColor3 = color or theme.text
-            end)
-        end
-        return row
+        return {
+            frame = row,
+            value = value,
+            setValue = function(text, color)
+                pcall(function()
+                    value.Text = text or "—"
+                    value.TextColor3 = color or theme.text
+                end)
+            end,
+        }
     end
 
     function self.chip(parent, text, color)
@@ -3196,12 +3237,19 @@ Widgets.new = function(env)
             Parent = parent,
         })
         self.corner(chip, UDim.new(1, 0))
-        chip.setColor = function(newColor)
-            pcall(function()
-                chip.BackgroundColor3 = newColor
-            end)
-        end
-        return chip
+        return {
+            frame = chip,
+            setColor = function(newColor)
+                pcall(function()
+                    chip.BackgroundColor3 = newColor
+                end)
+            end,
+            setText = function(text)
+                pcall(function()
+                    chip.Text = text
+                end)
+            end,
+        }
     end
 
     -- Поле ввода с подписью сверху; height = высота под подпись + поле.
@@ -3454,6 +3502,8 @@ Hud.new = function(env)
             Position = UDim2.new(0, 16, 0, 16),
         })
         widgets.corner(panel, theme.radius)
+        self.panel = panel
+        self.root = panel
         widgets.stroke(panel, theme.stroke, 1)
         panelDraggable(panel)
 
@@ -3514,8 +3564,7 @@ Hud.new = function(env)
         })
 
         self.progress = widgets.progress(panel, 0, theme.accent)
-        self.progress.Size = UDim2.new(1, -20, 0, 6)
-        self.progress.Position = UDim2.new(0, 10, 0, 130)
+        self.progress.setSize(UDim2.new(1, -20, 0, 6), UDim2.new(0, 10, 0, 130))
 
         local openButton = widgets.button(panel, "Открыть меню  [RShift]", {
             BackgroundColor3 = theme.accent,
@@ -3557,7 +3606,7 @@ Hud.new = function(env)
 
     -- Обновление данных на экране.
     function self.update(state, tracker, orderInfo)
-        if not self.gui then
+        if not self.gui or not state then
             return
         end
         local snap = state.snapshot and state:snapshot() or state
@@ -3668,9 +3717,11 @@ FarmTab.new = function(env)
         })
         widgets.cardTitle(balanceCard, "БАЛАНС")
         self.refs.balanceChip = widgets.chip(balanceCard, "—", theme.panelAlt)
-        self.refs.balanceChip.Size = UDim2.new(0, 84, 0, 18)
-        self.refs.balanceChip.Position = UDim2.new(1, -96, 0, 7)
-        self.refs.balanceChip.TextXAlignment = Enum.TextXAlignment.Center
+        widgets.set(self.refs.balanceChip.frame, {
+            Size = UDim2.new(0, 84, 0, 18),
+            Position = UDim2.new(1, -96, 0, 7),
+            TextXAlignment = Enum.TextXAlignment.Center,
+        })
 
         local moneyRow = widgets.frame(balanceCard, {
             BackgroundTransparency = 1,
@@ -3767,7 +3818,7 @@ FarmTab.new = function(env)
         })
         widgets.cardTitle(optionsCard, "НАСТРОЙКИ ФАРМА")
 
-        self.refs.tickets = widgets.toggle(optionsCard, "Использовать тикеты", ctx.config.ui.useTickets, function(value)
+        self.refs.ticketsControl = widgets.toggle(optionsCard, "Использовать тикеты", ctx.config.ui.useTickets, function(value)
             ctx.config.ui.useTickets = value
             ctx.saveConfig()
             if not value then
@@ -3776,22 +3827,28 @@ FarmTab.new = function(env)
             ctx.refreshNow()
             ctx.notify("Тикеты: " .. (value and "учитываются" or "не используются"), "warn")
         end)
-        self.refs.tickets.Position = UDim2.new(0, 12, 0, 28)
-        self.refs.tickets.Size = UDim2.new(1, -24, 0, 34)
+        widgets.set(self.refs.ticketsControl.frame, {
+            Position = UDim2.new(0, 12, 0, 28),
+            Size = UDim2.new(1, -24, 0, 34),
+        })
 
-        self.refs.autoPlay = widgets.toggle(optionsCard, "Авто-вход в матч из лобби", ctx.config.autoplay.enabled, function(value)
+        self.refs.autoPlayControl = widgets.toggle(optionsCard, "Авто-вход в матч из лобби", ctx.config.autoplay.enabled, function(value)
             ctx.config.autoplay.enabled = value
             ctx.saveConfig()
         end)
-        self.refs.autoPlay.Position = UDim2.new(0, 12, 0, 66)
-        self.refs.autoPlay.Size = UDim2.new(1, -24, 0, 34)
+        widgets.set(self.refs.autoPlayControl.frame, {
+            Position = UDim2.new(0, 12, 0, 66),
+            Size = UDim2.new(1, -24, 0, 34),
+        })
 
-        self.refs.autoAccept = widgets.toggle(optionsCard, "Авто-принятие заказа", ctx.config.autoplay.autoAcceptOrders, function(value)
+        self.refs.autoAcceptControl = widgets.toggle(optionsCard, "Авто-принятие заказа", ctx.config.autoplay.autoAcceptOrders, function(value)
             ctx.config.autoplay.autoAcceptOrders = value
             ctx.saveConfig()
         end)
-        self.refs.autoAccept.Position = UDim2.new(0, 12, 0, 104)
-        self.refs.autoAccept.Size = UDim2.new(1, -24, 0, 34)
+        widgets.set(self.refs.autoAcceptControl.frame, {
+            Position = UDim2.new(0, 12, 0, 104),
+            Size = UDim2.new(1, -24, 0, 34),
+        })
 
         local playNow = widgets.button(optionsCard, "Играть сейчас", {
             BackgroundColor3 = theme.accent,
@@ -3833,6 +3890,9 @@ FarmTab.new = function(env)
     end
 
     function self.update(state, tracker)
+        if not state or not self.ctx then
+            return
+        end
         local refs = self.refs
         if not refs.coins then
             return
@@ -3850,8 +3910,8 @@ FarmTab.new = function(env)
             and ("тикеты · " .. Util.shortNumber(snap.tickets))
             or "тикеты · нет данных"
 
-        refs.balanceChip.Text = snap.placeKind == "game" and "в матче"
-            or (snap.placeKind == "lobby" and "в лобби" or "место ?")
+        refs.balanceChip.setText(snap.placeKind == "game" and "в матче"
+            or (snap.placeKind == "lobby" and "в лобби" or "место ?"))
         refs.balanceChip.setColor(snap.placeKind == "game" and theme.greenDark
             or (snap.placeKind == "lobby" and Color3.fromRGB(90, 70, 20) or theme.panelAlt))
         refs.source.Text = "источник: " .. tostring(snap.currencySource or "—")
@@ -3870,8 +3930,8 @@ FarmTab.new = function(env)
         refs.gemsPerHour.setValue(Util.shortNumber(stats.perHourGems))
         refs.games.setValue(tostring(stats.gamesTotal))
         refs.session.setValue(Util.shortNumber(stats.coinsTotal) .. " / " .. Util.shortNumber(stats.gemsTotal))
-        if refs.tickets.setValue then
-            refs.tickets.setValue(useTickets)
+        if refs.ticketsControl and refs.ticketsControl.setValue then
+            refs.ticketsControl.setValue(useTickets)
         end
     end
 
@@ -4269,9 +4329,11 @@ OrdersUI.new = function(env)
             TextSize = 13,
         })
         local statusChip = widgets.chip(card, self.statusText(order), self.statusColor(order))
-        statusChip.Size = UDim2.new(0, 92, 0, 18)
-        statusChip.Position = UDim2.new(1, -104, 0, 8)
-        statusChip.TextXAlignment = Enum.TextXAlignment.Center
+        widgets.set(statusChip.frame, {
+            Size = UDim2.new(0, 92, 0, 18),
+            Position = UDim2.new(1, -104, 0, 8),
+            TextXAlignment = Enum.TextXAlignment.Center,
+        })
 
         widgets.label(card, order.account ~= "" and ("аккаунт: " .. order.account) or "аккаунт не указан", {
             Size = UDim2.new(1, -24, 0, 14),
@@ -4308,7 +4370,7 @@ OrdersUI.new = function(env)
         rowRefs.after.setValue(withLevels(order.coinsAfter, order.gemsAfter, order.levelsAfter))
         local remaining = ctx.orders.remaining(order)
         rowRefs.left.setValue(withLevels(remaining.coins, remaining.gems, remaining.levels), theme.yellow)
-        rowRefs.left.Visible = not isDone
+        widgets.set(rowRefs.left.frame, { Visible = not isDone })
 
         -- Прогресс
         local percentLabel = widgets.label(card, isDone and "выполнено" or string.format("%.0f%%", percent), {
@@ -4319,10 +4381,8 @@ OrdersUI.new = function(env)
             TextColor3 = isDone and theme.green or theme.text,
             Font = theme.fontBold,
         })
-        percentLabel.AutoButtonColor = nil
         local bar = widgets.progress(card, percent, isDone and theme.green or theme.accent)
-        bar.Size = UDim2.new(1, -114, 0, 8)
-        bar.Position = UDim2.new(0, 12, 0, 157)
+        bar.setSize(UDim2.new(1, -114, 0, 8), UDim2.new(0, 12, 0, 157))
 
         -- Кнопки
         local buttons = widgets.frame(card, {
@@ -4422,10 +4482,12 @@ SettingsUI.new = function(env)
         self.refs.scroll = scroll
 
         local function toggle(labelText, initial, onChange, y)
-            local row = widgets.toggle(scroll, labelText, initial, onChange)
-            row.Position = UDim2.new(0, 12, 0, y)
-            row.Size = UDim2.new(1, -24, 0, 34)
-            return row
+            local control = widgets.toggle(scroll, labelText, initial, onChange)
+            widgets.set(control.frame, {
+                Position = UDim2.new(0, 12, 0, y),
+                Size = UDim2.new(1, -24, 0, 34),
+            })
+            return control
         end
 
         local function cardTitle(text, y)
@@ -4450,16 +4512,20 @@ SettingsUI.new = function(env)
                 ctx.saveConfig()
                 ctx.setHudVisible(value)
             end)
-        self.refs.showHud.Position = UDim2.new(0, 12, 0, 26)
-        self.refs.showHud.Size = UDim2.new(1, -24, 0, 34)
+        widgets.set(self.refs.showHud.frame, {
+            Position = UDim2.new(0, 12, 0, 26),
+            Size = UDim2.new(1, -24, 0, 34),
+        })
 
         self.refs.notifications = widgets.toggle(lookCard, "Уведомления", ctx.config.ui.notifications, function(value)
             ctx.config.ui.notifications = value
             ctx.saveConfig()
             ctx.notifySetEnabled(value)
         end)
-        self.refs.notifications.Position = UDim2.new(0, 12, 0, 64)
-        self.refs.notifications.Size = UDim2.new(1, -24, 0, 34)
+        widgets.set(self.refs.notifications.frame, {
+            Position = UDim2.new(0, 12, 0, 64),
+            Size = UDim2.new(1, -24, 0, 34),
+        })
 
         widgets.label(lookCard, "Горячая клавиша окна", {
             Size = UDim2.new(1, -24, 0, 12),
@@ -4675,8 +4741,10 @@ SettingsUI.new = function(env)
                     end
                 end
             end)
-        autoReload.Position = UDim2.new(0, 12, 0, 26)
-        autoReload.Size = UDim2.new(1, -24, 0, 34)
+        widgets.set(autoReload.frame, {
+            Position = UDim2.new(0, 12, 0, 26),
+            Size = UDim2.new(1, -24, 0, 34),
+        })
 
         local autoPlay = widgets.toggle(placeCard, "Авто-вход в матч из лобби",
             ctx.config.places.autoPlay, function(value)
@@ -4684,8 +4752,10 @@ SettingsUI.new = function(env)
                 ctx.config.autoplay.enabled = value
                 ctx.saveConfig()
             end)
-        autoPlay.Position = UDim2.new(0, 12, 0, 64)
-        autoPlay.Size = UDim2.new(1, -24, 0, 34)
+        widgets.set(autoPlay.frame, {
+            Position = UDim2.new(0, 12, 0, 64),
+            Size = UDim2.new(1, -24, 0, 34),
+        })
 
         widgets.label(placeCard, "Определение места", {
             Size = UDim2.new(1, -24, 0, 12),
@@ -4897,6 +4967,9 @@ SettingsUI.new = function(env)
     end
 
     function self.update(state, ctx)
+        if not state then
+            return
+        end
         if self.refs.accountRow then
             local snap = state.snapshot and state:snapshot() or state
             self.refs.accountRow.Text = string.format("аккаунт: %s (UserId %s)",
@@ -4924,7 +4997,7 @@ Window.new = function(env)
     local Util = env.util
 
     local WIDTH = 640
-    local HEIGHT = 440
+    local HEIGHT = 520
     local TAB_HEIGHT = 36
     local TAB_GAP = 6
     local TAB_TOP = 8
@@ -5042,7 +5115,8 @@ Window.new = function(env)
             BackgroundColor3 = theme.bg,
             BackgroundTransparency = theme.transparency,
             Size = UDim2.new(0, WIDTH, 0, HEIGHT),
-            Position = UDim2.new(0.5, -WIDTH / 2, 0.5, -HEIGHT / 2),
+            -- чуть выше центра: в игре снизу часто перекрывают панели
+            Position = UDim2.new(0.5, -WIDTH / 2, 0.5, -HEIGHT / 2 - 30),
         })
         widgets.corner(root, UDim.new(0, 12))
         widgets.stroke(root, theme.stroke, 1)
@@ -5158,14 +5232,38 @@ Window.new = function(env)
         for _, id in ipairs({ "farm", "orders", "settings" }) do
             self.pages[id] = widgets.frame(pageHolder, {
                 BackgroundTransparency = 1,
+                ClipsDescendants = false,
                 Size = UDim2.new(1, 0, 1, 0),
                 Visible = false,
             })
         end
 
-        env.farmTab.build(self.pages.farm, ctx)
-        self.buildOrders(ctx)
-        env.settingsTab.build(self.pages.settings, ctx)
+        -- Каждая вкладка строится отдельно: если одна упадёт, остальные останутся.
+        local function safeBuild(name, fn)
+            local ok, err = pcall(fn)
+            if not ok then
+                Util.warn("не удалось собрать вкладку %s: %s", name, tostring(err))
+                local broken = widgets.label(self.pages[name], "Раздел временно недоступен:\n"
+                    .. tostring(err), {
+                    Size = UDim2.new(1, -24, 0, 60),
+                    Position = UDim2.new(0, 12, 0, 12),
+                    TextWrapped = true,
+                    TextSize = 11,
+                    TextColor3 = theme.muted,
+                })
+                broken.Visible = true
+            end
+            return ok
+        end
+        safeBuild("farm", function()
+            env.farmTab.build(self.pages.farm, ctx)
+        end)
+        safeBuild("orders", function()
+            self.buildOrders(ctx)
+        end)
+        safeBuild("settings", function()
+            env.settingsTab.build(self.pages.settings, ctx)
+        end)
 
         -- Кнопка-шарик (свёрнутое состояние) -------------------------------------
         local bubble = widgets.create("TextButton", {
@@ -5200,18 +5298,19 @@ Window.new = function(env)
         -- Кнопку можно и двигать, и нажимать: клик открывает окно только если
         -- её не сдвинули (иначе перетаскивание всегда разворачивало бы меню).
         local dragDistance = 0
+        local pressPos = nil
         bubble.InputBegan:Connect(function(input)
             if input.UserInputType == Enum.UserInputType.MouseButton1
                 or input.UserInputType == Enum.UserInputType.Touch then
                 dragDistance = 0
-                bubble._pressPos = input.Position
+                pressPos = input.Position
             end
         end)
         bubble.InputChanged:Connect(function(input)
             if input.UserInputType == Enum.UserInputType.MouseMovement
                 or input.UserInputType == Enum.UserInputType.Touch then
-                if bubble._pressPos then
-                    local delta = input.Position - bubble._pressPos
+                if pressPos then
+                    local delta = input.Position - pressPos
                     dragDistance = math.max(dragDistance, math.abs(delta.X) + math.abs(delta.Y))
                 end
             end
@@ -5219,7 +5318,7 @@ Window.new = function(env)
         bubble.InputEnded:Connect(function(input)
             if input.UserInputType == Enum.UserInputType.MouseButton1
                 or input.UserInputType == Enum.UserInputType.Touch then
-                bubble._pressPos = nil
+                pressPos = nil
             end
         end)
         bubble.MouseButton1Click:Connect(function()
@@ -5313,11 +5412,20 @@ Window.new = function(env)
                 button.BackgroundColor3 = (name == id) and theme.accent or theme.panelAlt
             end)
         end
-        self.subBar.Visible = (id == "orders")
+        pcall(function()
+            self.subBar.Visible = (id == "orders")
+        end)
         if id == "orders" then
-            self.buildSubTabs()
+            local ok, err = pcall(function()
+                self.buildSubTabs()
+            end)
+            if not ok then
+                Util.warn("подтабы заказов: %s", tostring(err))
+            end
         end
-        self.refresh(self.ctx and self.ctx.state, self.ctx and self.ctx.tracker)
+        pcall(function()
+            self.refresh(self.ctx and self.ctx.state, self.ctx and self.ctx.tracker)
+        end)
     end
 
     function self.setVisible(state)
@@ -5369,13 +5477,16 @@ Window.new = function(env)
         if not self.gui or not self.visible or self.minimized then
             return
         end
-        pcall(function()
+        local ok, err = pcall(function()
             if self.currentTab == "farm" then
                 env.farmTab.update(state, tracker)
             elseif self.currentTab == "settings" then
                 env.settingsTab.update(state, self.ctx)
             end
         end)
+        if not ok then
+            Util.warn("обновление вкладки %s: %s", tostring(self.currentTab), tostring(err))
+        end
     end
 
     return self
@@ -5685,6 +5796,7 @@ App.new = function(env)
             end
         end
         self.ctx = ctx
+        self.widgets = widgets
 
         local autoplay = AutoPlayModule.new({ util = Util, config = config, lobby = LobbyModule.new({ util = Util, config = config, api = api }) })
         self.autoplay = autoplay
@@ -5952,7 +6064,7 @@ App.new = function(env)
         self.loadProfile = loadProfile
 
         if env.autoStart ~= false then
-            local ok, err = pcall(self.start)
+            local ok, err = pcall(self.start, self)
             if not ok then
                 Util.warn("ошибка запуска: %s", tostring(err))
                 notify.error("Ошибка запуска: " .. tostring(err))
