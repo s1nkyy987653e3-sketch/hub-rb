@@ -235,7 +235,7 @@ SettingsUI.new = function(env)
             if coins == nil and gems == nil and tickets == nil then
                 ctx.notify("Баланс не найден. Проверь пути и ремуты.", "error")
             else
-                ctx.notify(string.format("%s: %s ● / %s ◆ / %s ▲", tostring(source),
+                ctx.notify(string.format("%s: %s монет / %s гемов / %s тикетов", tostring(source),
                     Util.shortNumber(coins or 0), Util.shortNumber(gems or 0),
                     Util.shortNumber(tickets or 0)), "success")
             end
@@ -465,7 +465,7 @@ SettingsUI.new = function(env)
             Font = theme.fontBold,
             TextSize = 11,
         })
-        local close = widgets.button(frame, "✕", {
+        local close = widgets.button(frame, "X", {
             BackgroundColor3 = theme.panelAlt,
             Size = UDim2.new(0, 24, 0, 22),
             Position = UDim2.new(1, -36, 0, 8),

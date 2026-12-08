@@ -842,6 +842,54 @@ T.test("подсказки получают высоту под текст", fun
     assert(hints >= 3, "многострочных подсказок: " .. hints)
 end)
 
+-- Roblox не рисует emoji и редкие символы: вместо них появляется квадрат.
+T.test("в интерфейсе нет символов, которые Roblox показывает квадратом", function()
+    local api = bootRelease({})
+    local window = api.hub.window
+    local banned = { "✕", "●", "◆", "▲", "→", "🪙", "💎", "⭐", "★", "☑" }
+    local found = {}
+    local function check(instance)
+        local ok, text = pcall(function()
+            return instance.Text
+        end)
+        if ok and type(text) == "string" then
+            for _, symbol in ipairs(banned) do
+                if text:find(symbol, 1, true) then
+                    found[#found + 1] = symbol .. " в «" .. text .. "»"
+                end
+            end
+        end
+    end
+    for _, tab in ipairs({ "farm", "orders", "settings" }) do
+        window.showTab(tab)
+        for _, node in ipairs(window.pages[tab]:GetDescendants()) do
+            check(node)
+        end
+    end
+    for _, node in ipairs(window.root:GetDescendants()) do
+        check(node)
+    end
+    for _, node in ipairs(api.hub.hud.root:GetDescendants()) do
+        check(node)
+    end
+    assert(#found == 0, "опасные символы: " .. table.concat(found, "; ", 1, math.min(#found, 4)))
+end)
+
+T.test("иконки валют нарисованы фигурами, а не символами", function()
+    local api = bootRelease({ coins = 5000, gems = 40, tickets = 3 })
+    local window = api.hub.window
+    window.showTab("farm")
+    local icons = 0
+    for _, node in ipairs(window.pages.farm:GetDescendants()) do
+        if node.ClassName == "Frame" and node.BackgroundTransparency == 1
+            and node.Size.X.Offset > 0 and node.Size.X.Offset <= 20
+            and node.Size.Y.Offset > 0 and node.Size.Y.Offset <= 20 then
+            icons = icons + 1
+        end
+    end
+    assert(icons >= 6, "иконок нарисовано: " .. icons)
+end)
+
 -- Запуск ---------------------------------------------------------------------
 local failed = 0
 out("\n== Дымовой тест (мок Roblox) ==")

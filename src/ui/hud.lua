@@ -119,13 +119,10 @@ Hud.new = function(env)
         })
         self.labels.status = status
 
-        local function moneyRow(y, icon, color, initial)
-            widgets.label(panel, icon, {
-                Size = UDim2.new(0, 14, 0, 20),
-                Position = UDim2.new(0, 10, 0, y),
-                TextColor3 = color,
-                TextSize = 13,
-                Font = theme.fontBold,
+        local function moneyRow(y, iconKind, color, initial)
+            widgets.icon(panel, iconKind, {
+                Size = UDim2.new(0, 13, 0, 13),
+                Position = UDim2.new(0, 10, 0, y + 4),
             })
             return widgets.label(panel, initial, {
                 Size = UDim2.new(1, -34, 0, 20),
@@ -135,9 +132,9 @@ Hud.new = function(env)
             })
         end
 
-        self.labels.coins = moneyRow(24, "●", theme.yellow, "—")
-        self.labels.gems = moneyRow(44, "◆", theme.blue, "—")
-        self.labels.tickets = moneyRow(64, "▲", theme.green, "—")
+        self.labels.coins = moneyRow(24, "coin", theme.yellow, "—")
+        self.labels.gems = moneyRow(44, "gem", theme.blue, "—")
+        self.labels.tickets = moneyRow(64, "ticket", theme.green, "—")
         self.labels.ticketsRow = self.labels.tickets.Parent
 
         self.labels.source = widgets.label(panel, "источник: —", {

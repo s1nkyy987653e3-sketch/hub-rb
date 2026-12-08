@@ -218,7 +218,7 @@ Mock.knownProperties = {
     SortOrder = true, Padding = true, UserId = true, DisplayName = true,
     LocalPlayer = true, PlaceId = true, GetPlayers = true, InvokeServer = true,
     FireServer = true, Character = true, ClassName = true, Value = true,
-    ScreenInsets = true, IgnoreGuiInset = true,
+    ScreenInsets = true, IgnoreGuiInset = true, Rotation = true,
 }
 
 InstanceMeta.__newindex = function(self, key, value)

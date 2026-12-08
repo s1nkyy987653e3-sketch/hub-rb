@@ -381,7 +381,7 @@ Lobby.new = function(env)
             if index > (limit or 12) then
                 break
             end
-            lines[#lines + 1] = string.format("%s → «%s»", entry.name, entry.text)
+            lines[#lines + 1] = string.format("%s -> «%s»", entry.name, entry.text)
         end
         return lines
     end

@@ -246,15 +246,15 @@ OrdersUI.new = function(env)
         local levelsBefore = numOf(self.refs.levelsBefore)
         local levelsGoal = numOf(self.refs.levelsGoal)
 
-        self.refs.previewStart.Text = string.format("Было: %s ● / %s ◆",
+        self.refs.previewStart.Text = string.format("Было: %s монет / %s гемов",
             Util.shortNumber(coinsBefore), Util.shortNumber(gemsBefore))
-        self.refs.previewGoal.Text = string.format("Нафармить: %s ● / %s ◆",
+        self.refs.previewGoal.Text = string.format("Нафармить: %s монет / %s гемов",
             Util.shortNumber(coinsGoal), Util.shortNumber(gemsGoal))
         local suffix = ""
         if levelsGoal > 0 then
             suffix = string.format(" / %s ур.", Util.shortNumber(levelsBefore + levelsGoal))
         end
-        self.refs.previewAfter.Text = string.format("После фарма: %s ● / %s ◆%s",
+        self.refs.previewAfter.Text = string.format("После фарма: %s монет / %s гемов%s",
             Util.shortNumber(coinsBefore + coinsGoal), Util.shortNumber(gemsBefore + gemsGoal), suffix)
 
         local warnings = {}
@@ -414,10 +414,10 @@ OrdersUI.new = function(env)
         end
         local function withLevels(coins, gems, levels)
             if (levels or 0) > 0 then
-                return string.format("%s ● / %s ◆ / %s ур.",
+                return string.format("%s / %s / %s ур.",
                     Util.shortNumber(coins), Util.shortNumber(gems), Util.shortNumber(levels))
             end
-            return string.format("%s ● / %s ◆", Util.shortNumber(coins), Util.shortNumber(gems))
+            return string.format("%s / %s", Util.shortNumber(coins), Util.shortNumber(gems))
         end
         rowRefs.start.setValue(withLevels(order.coinsBefore, order.gemsBefore, order.levelsBefore))
         rowRefs.goal.setValue(withLevels(order.coinsGoal, order.gemsGoal, order.levelsGoal))
