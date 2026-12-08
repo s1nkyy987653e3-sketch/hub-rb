@@ -118,6 +118,53 @@ Widgets.new = function(env)
         return self.create("TextLabel", options)
     end
 
+    -- Многострочная подсказка: высота считается по количеству строк, чтобы текст
+    -- никогда не наезжал на соседние элементы (в Roblox TextLabel не растягивается сам).
+    function self.wrappedHeight(text, size, width)
+        local font = theme.font or Enum.Font.Gotham
+        local ok, bounds = pcall(function()
+            return game:GetService("TextService"):GetTextSize(tostring(text or ""), size or 11, font,
+                Vector2.new(math.max(40, width or 300), 10000))
+        end)
+        if ok and type(bounds) == "Vector2" then
+            return math.ceil(bounds.Y) + 6
+        end
+        -- Фолбэк без TextService: приблизительно 0.52 * размер шрифта на символ.
+        local perLine = math.max(8, math.floor((width or 300) / ((size or 11) * 0.52)))
+        local lines = 1
+        for paragraph in (tostring(text or "") .. "\n"):gmatch("(.-)\n") do
+            lines = lines + math.max(1, math.ceil(#paragraph / perLine)) - 1
+        end
+        return math.ceil(lines * (size or 11) * 1.25) + 6
+    end
+
+    function self.hint(parent, text, props)
+        local options = {
+            Size = UDim2.new(1, -24, 0, 30),
+            TextSize = 11,
+            TextColor3 = theme.muted,
+            TextWrapped = true,
+            TextYAlignment = Enum.TextYAlignment.Top,
+            Parent = parent,
+        }
+        for key, value in pairs(props or {}) do
+            options[key] = value
+        end
+        local width = 300
+        if options.Size and options.Size.X then
+            local parentWidth = 320
+            local rawParent = rawget(parent, "Size")
+            if rawParent and type(rawParent) == "userdata" then
+                parentWidth = rawParent.X.Offset + rawParent.X.Scale * 320
+            end
+            width = options.Size.X.Offset + options.Size.X.Scale * parentWidth
+        end
+        options.Size = UDim2.new(options.Size.X.Scale, options.Size.X.Offset, 0,
+            self.wrappedHeight(text, options.TextSize, width))
+        local label = self.label(parent, text, options)
+        return label
+    end
+
     function self.button(parent, text, props)
         local options = {
             Size = UDim2.new(0, 100, 0, 30),

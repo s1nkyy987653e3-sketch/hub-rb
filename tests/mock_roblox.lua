@@ -404,6 +404,31 @@ function Mock.setup(options)
         }
     end }
     _G.Vector2 = { new = makeVector2 }
+    -- Как в экзекьюторах: firesignal шлёт сигнал от имени игры.
+    _G.firesignal = function(signal, ...)
+        if signal and type(signal.Fire) == "function" then
+            signal:Fire(...)
+            return true
+        end
+        return false
+    end
+    _G.getconnections = function(signal)
+        local out = {}
+        local handlers = signal and rawget(signal, "_handlers")
+        if type(handlers) ~= "table" then
+            return out
+        end
+        for index, connection in ipairs(handlers) do
+            out[index] = {
+                Fire = function(_, ...)
+                    if connection._callback then
+                        connection._callback(...)
+                    end
+                end,
+            }
+        end
+        return out
+    end
     _G.Color3 = { fromRGB = function(r, g, b)
         return { R = (r or 0) / 255, G = (g or 0) / 255, B = (b or 0) / 255 }
     end }

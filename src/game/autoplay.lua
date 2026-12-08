@@ -30,11 +30,17 @@ AutoPlay.new = function(env)
         if not lobby then
             return false, "нет модуля лобби"
         end
-        local ok, pressed = lobby.pressPlay()
-        if ok and pressed then
-            return true
+        -- force = нажали кнопку руками: разрешаем прямой телепорт,
+        -- авто-режим телепортом не пользуется (чтобы не дёргать игрока).
+        local ok, reason = lobby.enterGame({
+            selectMode = true,
+            pressReady = true,
+            allowTeleport = force and true or false,
+        })
+        if ok then
+            return true, reason
         end
-        return false, "кнопка не найдена"
+        return false, reason or "кнопка не найдена"
     end
 
     function self.stats()

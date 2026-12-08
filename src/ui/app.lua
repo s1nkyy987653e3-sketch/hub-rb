@@ -300,9 +300,12 @@ App.new = function(env)
         self.ctx = ctx
         self.widgets = widgets
 
-        local autoplay = AutoPlayModule.new({ util = Util, config = config, lobby = LobbyModule.new({ util = Util, config = config, api = api }) })
+        local lobbyModule = LobbyModule.new({ util = Util, config = config, api = api })
+        self.lobby = lobbyModule
+        local autoplay = AutoPlayModule.new({ util = Util, config = config, lobby = lobbyModule })
         self.autoplay = autoplay
         ctx.autoplay = autoplay
+        ctx.lobby = lobbyModule
 
         -- Заказы: при изменении сразу сохраняем профиль.
         orders.onChange(function(name)

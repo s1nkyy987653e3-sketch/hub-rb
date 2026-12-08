@@ -1,5 +1,5 @@
 --[[
-  TDS Hub  v1.1.1
+  TDS Hub  v1.2.0
   ------------------------------------------------------------------
   Хабы для Tower Defense Simulator: авто-загрузка после телепорта,
   живой баланс монет/гемов, статистика фарма и менеджер заказов.
@@ -127,7 +127,7 @@ MODULE_DEFS['version'] = function(require)
 local Info = {}
 
 Info.name = "TDS Hub"
-Info.version = "1.1.1"
+Info.version = "1.2.0"
 Info.repo = "s1nkyy987653e3-sketch/hub-rb"
 Info.url = "https://raw.githubusercontent.com/s1nkyy987653e3-sketch/hub-rb/main/release/TDSHub.lua"
 Info.channel = "main"
@@ -1016,7 +1016,7 @@ function Config.defaults()
         -- Сколько монет/гемов читать -------------------------------------------------
         currency = {
             -- Способы по порядку: remotes -> playerstats -> leaderstats -> ui -> cache.
-            sources = { "remotes", "leaderstats", "playerstats", "ui" },
+            sources = { "remotes", "game", "leaderstats", "playerstats", "ui" },
             remotes = {
                 -- Имя RemoteEvent/RemoteFunction с балансом. Пути можно указать через точку:
                 -- "ReplicatedStorage/Remotes/GetBalance" или "GetBalance".
@@ -1045,6 +1045,10 @@ function Config.defaults()
                 gems = "PlayerStats/Gems",
                 tickets = "PlayerStats/Tickets",
             },
+            -- TDS-подобные профили: числа лежат вроде Player.Profile.Gems.
+            profiles = {
+                folders = { "Profile", "PlayerStats", "Data", "Stats", "PlayerData", "Save" },
+            },
             -- Резервный вариант: ищем числа в тексте HUD игры по ключевым словам.
             ui = {
                 coins = "coins",
@@ -1061,12 +1065,14 @@ function Config.defaults()
         places = {
             -- PlaceId лобби и самой игры. Оставь 0, чтобы определять по ключевым словам.
             lobbyPlaceIds = { 0 },
-            gamePlaceIds = { 0 },
+            gamePlaceIds = { 3260590327 },
             -- Ключевые слова: если в названии места они есть — это лобби / игра.
             lobbyKeywords = { "lobby", "hub", "menu", "lounge" },
             gameKeywords = { "tds", "tower", "defense", "match", "wave" },
             -- Имена кнопок в лобби, которые хаб нажимает для входа в игру.
-            playButtonNames = { "Play", "PlayButton", "Start", "StartGame", "Solo", "TowerDefense" },
+            playButtonNames = { "Play", "PlayButton", "Start", "StartGame", "Solo", "TowerDefense", "Играть" },
+            -- Какой режим выбирать перед нажатием Play (TDS: Normal/Hard/Molten/Fallen).
+            modeName = "Normal",
             -- Авто-вход в матч из лобби (можно выключить в UI).
             autoPlay = false,
             -- Если авто-определение ошибается: "auto" | "game" | "lobby".
@@ -1813,6 +1819,7 @@ Api.new = function(env)
             runService = service("RunService"),
             marketplace = service("MarketplaceService"),
             userInput = service("UserInputService"),
+            teleportService = service("TeleportService"),
         }
     end
 
@@ -1883,6 +1890,31 @@ Api.new = function(env)
         return current
     end
     self.resolvePath = resolvePath
+
+    -- Свои окна (HUD, меню, уведомления) не должны попадать в парсинг баланса.
+    local OWN_GUI_PREFIX = "TDSHub"
+    local function isOwnGui(instance)
+        local current = instance
+        local guard = 0
+        while current and guard < 12 do
+            guard = guard + 1
+            local ok, name = pcall(function()
+                return current.Name
+            end)
+            if ok and type(name) == "string" and name:sub(1, #OWN_GUI_PREFIX) == OWN_GUI_PREFIX then
+                return true
+            end
+            local fine, parent = pcall(function()
+                return current.Parent
+            end)
+            if not fine then
+                break
+            end
+            current = parent
+        end
+        return false
+    end
+
 
     local function valueOf(instance)
         if instance == nil then
@@ -2046,28 +2078,161 @@ Api.new = function(env)
     end
 
 
-    -- Свои окна (HUD, меню, уведомления) не должны попадать в парсинг баланса.
-    local OWN_GUI_PREFIX = "TDSHub"
-    local function isOwnGui(instance)
-        local current = instance
-        local guard = 0
-        while current and guard < 12 do
-            guard = guard + 1
-            local ok, name = pcall(function()
-                return current.Name
-            end)
-            if ok and type(name) == "string" and name:sub(1, #OWN_GUI_PREFIX) == OWN_GUI_PREFIX then
+    -- ======================================================================
+    -- Умный поиск валюты по данным игры
+    --
+    -- Игра часто не отдаёт баланс по одному фиксированному пути: у TDS это
+    -- может быть Player.Profile.Gems, Player.Leaderstats.Coins, папка в
+    -- ReplicatedStorage и т.п. Поэтому один раз обходим известные корни,
+    -- запоминаем реальные пути найденных чисел и потом читаем только их.
+    -- ======================================================================
+    local CURRENCY_KEYWORDS = {
+        coins = { "coin", "cash", "money", "монет", "деньг" },
+        gems = { "gem", "diamond", "crystal", "гем", "алмаз" },
+        tickets = { "ticket", "тикет", "билет" },
+    }
+
+    local function nameMatches(text, kind)
+        local lowered = tostring(text or ""):lower()
+        for _, word in ipairs(CURRENCY_KEYWORDS[kind] or {}) do
+            if lowered:find(word, 1, true) then
                 return true
             end
-            local fine, parent = pcall(function()
-                return current.Parent
-            end)
-            if not fine then
-                break
-            end
-            current = parent
         end
         return false
+    end
+
+    -- Из «Gems», «GemsValue», «gems_amount» делаем ключ для поиска.
+    local function scoreName(text, kind)
+        local lowered = tostring(text or ""):lower()
+        if lowered == kind:sub(1, #lowered) and lowered ~= "" then
+            return 3
+        end
+        if nameMatches(lowered, kind) then
+            return 2
+        end
+        return 0
+    end
+
+    local function scanRoot(root, kind, out, rootName)
+        if root == nil then
+            return
+        end
+        local ok, descendants = pcall(function()
+            return root:GetDescendants()
+        end)
+        if not ok then
+            return
+        end
+        for _, instance in ipairs(descendants) do
+            local fineClass, className = pcall(function()
+                return instance.ClassName
+            end)
+            if fineClass and (className == "IntValue" or className == "NumberValue"
+                or className == "StringValue")
+                and not isOwnGui(instance) then
+                local fineName, name = pcall(function()
+                    return instance.Name
+                end)
+                if fineName then
+                    local score = scoreName(name, kind)
+                    if score > 0 then
+                        local fineValue, value = pcall(function()
+                            return instance.Value
+                        end)
+                        local numeric = tonumber(fineValue and value or nil)
+                        if numeric ~= nil then
+                            out[#out + 1] = {
+                                instance = instance,
+                                value = numeric,
+                                score = score,
+                                path = rootName .. "/" .. tostring(name),
+                            }
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    -- Ищем числа-кандидаты в игроке, его папках и ReplicatedStorage.
+    function self.findCurrencyValues(kind)
+        local out = {}
+        local player = self.localPlayer()
+        if player then
+            scanRoot(player, kind, out, "Player")
+        end
+        local replicated = service("ReplicatedStorage")
+        if replicated then
+            scanRoot(replicated, kind, out, "ReplicatedStorage")
+        end
+        table.sort(out, function(a, b)
+            if a.score ~= b.score then
+                return a.score > b.score
+            end
+            return a.value > b.value
+        end)
+        return out
+    end
+
+    local scannedAt = 0
+    local scannedPaths = { coins = nil, gems = nil, tickets = nil }
+
+    -- Пересобрать кэш путей (дорого, поэтому не чаще раза в 10 секунд).
+    function self.refreshCurrencyPaths(force)
+        local now = Util.now()
+        if not force and now - scannedAt < 10 then
+            return scannedPaths
+        end
+        scannedAt = now
+        for _, kind in ipairs({ "coins", "gems", "tickets" }) do
+            local found = self.findCurrencyValues(kind)
+            local first = found[1]
+            if first and first.score >= 2 then
+                scannedPaths[kind] = first
+            end
+        end
+        return scannedPaths
+    end
+
+    function self.currencyPaths()
+        return scannedPaths
+    end
+
+    local function readFromGameData()
+        -- Сначала профиль TDS (Player.Profile.<...>), затем общий поиск.
+        local spec = Config.currency.profiles or {}
+        local folders = spec.folders or { "Profile", "PlayerStats", "Data", "Stats" }
+        local player = self.localPlayer()
+        if player then
+            for _, folderName in ipairs(folders) do
+                local folder = resolvePath(player, folderName)
+                if folder then
+                    local coins = readFromPlayerPath(folderName .. "/Coins")
+                        or readFromPlayerPath(folderName .. "/Cash")
+                    local gems = readFromPlayerPath(folderName .. "/Gems")
+                        or readFromPlayerPath(folderName .. "/Diamonds")
+                    local tickets = nil
+                    if Config.ui and Config.ui.useTickets then
+                        tickets = readFromPlayerPath(folderName .. "/Tickets")
+                    end
+                    if coins ~= nil or gems ~= nil then
+                        return coins, gems, "profile:" .. folderName, tickets
+                    end
+                end
+            end
+        end
+        local paths = self.refreshCurrencyPaths(false)
+        local coins = paths.coins and valueOf(paths.coins.instance) or nil
+        local gems = paths.gems and valueOf(paths.gems.instance) or nil
+        local tickets = nil
+        if Config.ui and Config.ui.useTickets then
+            tickets = paths.tickets and valueOf(paths.tickets.instance) or nil
+        end
+        if coins == nil and gems == nil and tickets == nil then
+            return nil
+        end
+        return coins, gems, "game", tickets
     end
 
     -- HUD: ищем текст с числом рядом со словом coins/gems ------------------------
@@ -2161,6 +2326,8 @@ Api.new = function(env)
                     return readFromRemotes()
                 elseif source == "leaderstats" or source == "playerstats" then
                     return readFromPlayerFolders()
+                elseif source == "game" then
+                    return readFromGameData()
                 elseif source == "ui" then
                     return readFromGui()
                 elseif source == "custom" and type(Config.currency.custom) == "function" then
@@ -2398,7 +2565,12 @@ return Api
 end
 
 MODULE_DEFS['game.lobby'] = function(require)
--- Определение «лобби или матч» и авто-вход в игру из лобби.
+-- Определение «лобби или матч», поиск кнопок входа в игру и сам вход.
+--
+-- Почему так: в TDS нельзя телепортироваться «самому» — матч создаёт сервер.
+-- Поэтому вход = нажать в лобби кнопку выбора режима (например «Normal»),
+-- затем «Play», а в матче — «Ready»/«Готов». Плюс запасной вариант:
+-- TeleportService:Teleport(placeId) для прямого перехода на место игры.
 local Lobby = {}
 
 Lobby.new = function(env)
@@ -2479,6 +2651,9 @@ Lobby.new = function(env)
         return "unknown"
     end
 
+    --------------------------------------------------------------------------
+    -- Поиск кнопок в интерфейсе игры
+    --------------------------------------------------------------------------
     local function isButton(instance)
         if instance == nil then
             return false
@@ -2492,94 +2667,290 @@ Lobby.new = function(env)
         return className == "TextButton" or className == "ImageButton"
     end
 
+    local function isOwnGui(instance)
+        local current = instance
+        local guard = 0
+        while current and guard < 10 do
+            guard = guard + 1
+            local ok, name = pcall(function()
+                return current.Name
+            end)
+            if ok and type(name) == "string" and name:sub(1, 6) == "TDSHub" then
+                return true
+            end
+            local fine, parent = pcall(function()
+                return current.Parent
+            end)
+            if not fine then
+                return false
+            end
+            current = parent
+        end
+        return false
+    end
+
+    local function buttonText(button)
+        local parts = {}
+        local okText, text = pcall(function()
+            return button.Text
+        end)
+        if okText and type(text) == "string" then
+            parts[#parts + 1] = text
+        end
+        -- В TDS часть кнопок собрана из картинки и подписи внутри.
+        local okKids, kids = pcall(function()
+            return button:GetDescendants()
+        end)
+        if okKids then
+            for _, kid in ipairs(kids) do
+                local fine, kidText = pcall(function()
+                    return kid.Text
+                end)
+                if fine and type(kidText) == "string" and kidText ~= "" then
+                    parts[#parts + 1] = kidText
+                end
+            end
+        end
+        return table.concat(parts, " ")
+    end
+
+    local function visible(instance)
+        local ok, value = pcall(function()
+            return instance.Visible
+        end)
+        return (not ok) or value ~= false
+    end
+
+    -- Все видимые кнопки PlayerGui с их подписями.
+    function self.listButtons()
+        local gameApi = api()
+        if not gameApi then
+            return {}
+        end
+        local player = gameApi.localPlayer()
+        if not player then
+            return {}
+        end
+        local playerGui = gameApi.resolvePath(player, "PlayerGui")
+        if playerGui == nil then
+            return {}
+        end
+        local ok, descendants = pcall(function()
+            return playerGui:GetDescendants()
+        end)
+        if not ok then
+            return {}
+        end
+        local out = {}
+        for _, instance in ipairs(descendants) do
+            if isButton(instance) and visible(instance) and not isOwnGui(instance) then
+                local fine, name = pcall(function()
+                    return instance.Name
+                end)
+                out[#out + 1] = {
+                    object = instance,
+                    name = fine and tostring(name) or "",
+                    text = buttonText(instance),
+                }
+            end
+        end
+        return out
+    end
+
+    -- Кнопка «играть»: по списку имён/текста из конфига.
+    function self.findPlayButton()
+        local wanted = {}
+        for _, nameValue in ipairs(Config.places.playButtonNames or {}) do
+            wanted[lower(nameValue)] = true
+        end
+        local fallback = nil
+        for _, entry in ipairs(self.listButtons()) do
+            local name = lower(entry.name)
+            local text = lower(entry.text)
+            if wanted[name] or wanted[text] then
+                return entry.object, entry
+            end
+            if text == "play" or text == "играть" or text == "start" then
+                return entry.object, entry
+            end
+            if not fallback and (text:find("play", 1, true) or text:find("играть", 1, true)) then
+                fallback = entry
+            end
+        end
+        if fallback then
+            return fallback.object, fallback
+        end
+        return nil, nil
+    end
+
+    -- Кнопка режима (Normal / Hard / Molten / Fallen).
+    function self.findModeButton()
+        local wanted = lower(Config.places.modeName or "Normal")
+        if wanted == "" then
+            return nil
+        end
+        for _, entry in ipairs(self.listButtons()) do
+            local name = lower(entry.name)
+            local text = lower(entry.text)
+            if name == wanted or text == wanted or text:find(wanted, 1, true) then
+                return entry.object, entry
+            end
+        end
+        return nil
+    end
+
+    -- Кнопка «готов» в матче.
+    function self.findReadyButton()
+        local words = { "ready", "готов", "start", "старт", "continue", "продолжить" }
+        for _, entry in ipairs(self.listButtons()) do
+            local name = lower(entry.name)
+            local text = lower(entry.text)
+            for _, word in ipairs(words) do
+                if name == word or text == word or text:find(word, 1, true) then
+                    return entry.object, entry
+                end
+            end
+        end
+        return nil, nil
+    end
+
     local function buttonPressed(button)
-        local ok, _ = pcall(function()
-            -- У части кнопок срабатывает Activate, у остальных — через сигнал MouseButton1Click.
+        if button == nil then
+            return false
+        end
+        -- 1) Пробуем «человеческий» путь: виртуальный клик через mouse1click/clickdetector
+        --    не нужен — достаточно сигнала, который слушает игра.
+        local pressed = false
+        local okSignal = pcall(function()
+            if type(firesignal) == "function" then
+                firesignal(button.MouseButton1Click)
+                pressed = true
+            end
+        end)
+        if pressed and okSignal then
+            return true
+        end
+        -- 2) getconnections (Xeno/Solara/Wave поддерживают).
+        local okConnections = pcall(function()
             if type(getconnections) == "function" then
                 local connections = getconnections(button.MouseButton1Click)
                 if connections and #connections > 0 then
                     for _, connection in ipairs(connections) do
                         if type(connection.Fire) == "function" then
                             connection:Fire()
+                            pressed = true
                             return
                         end
                     end
                 end
             end
-            if type(firesignal) == "function" then
-                firesignal(button.MouseButton1Click)
-            end
         end)
-        if not ok then
-            return false
+        if pressed and okConnections then
+            return true
         end
-        return true
+        -- 3) Прямой вызов Activate у кнопки.
+        local okActivate = pcall(function()
+            button:Activate()
+            pressed = true
+        end)
+        return pressed and okActivate
     end
 
-    -- Ищем кнопку «играть» в PlayerGui по списку имён.
-    function self.findPlayButton()
-        local gameApi = api()
-        if not gameApi then
-            return nil, "нет доступа к игре"
-        end
-        local player = gameApi.localPlayer()
-        if not player then
-            return nil, "нет LocalPlayer"
-        end
-        local playerGui = gameApi.resolvePath(player, "PlayerGui")
-        if playerGui == nil then
-            return nil, "нет PlayerGui"
-        end
-        local ok, descendants = pcall(function()
-            return playerGui:GetDescendants()
-        end)
-        if not ok then
-            return nil, "ошибка обхода GUI"
-        end
-        local wanted = {}
-        for _, nameValue in ipairs(Config.places.playButtonNames or {}) do
-            wanted[lower(nameValue)] = true
-        end
-        local fallback = nil
-        for _, instance in ipairs(descendants) do
-            if isButton(instance) then
-                local fine, name = pcall(function()
-                    return instance.Name
-                end)
-                local fineVisible, visible = pcall(function()
-                    return instance.Visible
-                end)
-                if fine and visible ~= false then
-                    local lowered = lower(name)
-                    if wanted[lowered] then
-                        return instance, nil
-                    end
-                    local fineText, text = pcall(function()
-                        return instance.Text
-                    end)
-                    if fineText and type(text) == "string" then
-                        local loweredText = lower(text)
-                        if loweredText == "play" or loweredText == "играть" or loweredText == "start" then
-                            return instance, nil
-                        end
-                        if rawget(Config.places, "fuzzyPlayButtons") and matchesAny(text, { "play", "start" }) then
-                            fallback = fallback or instance
-                        end
-                    end
-                end
-            end
-        end
-        return fallback, fallback and nil or "кнопка не найдена"
-    end
-
+    -- Совместимость со старым кодом: просто нажать «играть».
     function self.pressPlay()
-        local button, reason = self.findPlayButton()
+        local button, entry = self.findPlayButton()
         if not button then
-            return false, reason
+            return false, "кнопка «Play» не найдена"
         end
         buttonPressed(button)
-        Util.log("нажал «играть»: %s", tostring(button.Name))
+        Util.log("нажал «играть»: %s", tostring(entry and entry.text or button.Name))
         return true
+    end
+
+    --------------------------------------------------------------------------
+    -- Прямой телепорт на место игры (если сервер не хочет запускать матч)
+    --------------------------------------------------------------------------
+    function self.teleportToGame()
+        local gameApi = api()
+        if not gameApi then
+            return false, "нет доступа к игре"
+        end
+        local target = Config.places.gamePlaceIds and Config.places.gamePlaceIds[1]
+        if not target or target == 0 then
+            target = 3260590327
+        end
+        local current = gameApi.placeId()
+        if current == target then
+            return false, "уже в матче"
+        end
+        local ok, err = pcall(function()
+            local services = gameApi.services()
+            local teleportService = services.teleportService
+                or game:GetService("TeleportService")
+            teleportService:Teleport(target, gameApi.localPlayer())
+        end)
+        if ok then
+            Util.log("телепорт на место %s", tostring(target))
+            return true
+        end
+        return false, "телепорт не удался: " .. tostring(err)
+    end
+
+    --------------------------------------------------------------------------
+    -- Полный вход в игру: режим -> Play, в матче -> Ready
+    --------------------------------------------------------------------------
+    -- Возвращает: true/false, текстовое пояснение для уведомления.
+    function self.enterGame(options)
+        options = options or {}
+        local kind = self.detect()
+        if kind == "game" then
+            local ready, readyEntry = self.findReadyButton()
+            if ready and options.pressReady ~= false then
+                buttonPressed(ready)
+                Util.log("нажал «готов»: %s", tostring(readyEntry and readyEntry.text or ""))
+                return true, "Нажал «готов»"
+            end
+            return false, "Уже в матче"
+        end
+
+        -- 1) Режим (Normal по умолчанию).
+        if options.selectMode ~= false then
+            local mode, modeEntry = self.findModeButton()
+            if mode then
+                buttonPressed(mode)
+                Util.log("выбрал режим: %s", tostring(modeEntry and modeEntry.text or ""))
+            end
+        end
+
+        -- 2) Play.
+        local play, playEntry = self.findPlayButton()
+        if play then
+            buttonPressed(play)
+            Util.log("нажал «Play»: %s", tostring(playEntry and playEntry.text or ""))
+            return true, "Нажал «Play»"
+        end
+
+        -- 3) Кнопки нет — пробуем прямой телепорт.
+        if options.allowTeleport ~= false then
+            local ok, reason = self.teleportToGame()
+            if ok then
+                return true, "Телепорт на место игры"
+            end
+            return false, reason
+        end
+        return false, "кнопка «Play» не найдена"
+    end
+
+    -- Что видно игроку: пригодится в диагностике.
+    function self.describeButtons(limit)
+        local lines = {}
+        for index, entry in ipairs(self.listButtons()) do
+            if index > (limit or 12) then
+                break
+            end
+            lines[#lines + 1] = string.format("%s → «%s»", entry.name, entry.text)
+        end
+        return lines
     end
 
     return self
@@ -2773,11 +3144,17 @@ AutoPlay.new = function(env)
         if not lobby then
             return false, "нет модуля лобби"
         end
-        local ok, pressed = lobby.pressPlay()
-        if ok and pressed then
-            return true
+        -- force = нажали кнопку руками: разрешаем прямой телепорт,
+        -- авто-режим телепортом не пользуется (чтобы не дёргать игрока).
+        local ok, reason = lobby.enterGame({
+            selectMode = true,
+            pressReady = true,
+            allowTeleport = force and true or false,
+        })
+        if ok then
+            return true, reason
         end
-        return false, "кнопка не найдена"
+        return false, reason or "кнопка не найдена"
     end
 
     function self.stats()
@@ -2972,6 +3349,53 @@ Widgets.new = function(env)
             options[key] = value
         end
         return self.create("TextLabel", options)
+    end
+
+    -- Многострочная подсказка: высота считается по количеству строк, чтобы текст
+    -- никогда не наезжал на соседние элементы (в Roblox TextLabel не растягивается сам).
+    function self.wrappedHeight(text, size, width)
+        local font = theme.font or Enum.Font.Gotham
+        local ok, bounds = pcall(function()
+            return game:GetService("TextService"):GetTextSize(tostring(text or ""), size or 11, font,
+                Vector2.new(math.max(40, width or 300), 10000))
+        end)
+        if ok and type(bounds) == "Vector2" then
+            return math.ceil(bounds.Y) + 6
+        end
+        -- Фолбэк без TextService: приблизительно 0.52 * размер шрифта на символ.
+        local perLine = math.max(8, math.floor((width or 300) / ((size or 11) * 0.52)))
+        local lines = 1
+        for paragraph in (tostring(text or "") .. "\n"):gmatch("(.-)\n") do
+            lines = lines + math.max(1, math.ceil(#paragraph / perLine)) - 1
+        end
+        return math.ceil(lines * (size or 11) * 1.25) + 6
+    end
+
+    function self.hint(parent, text, props)
+        local options = {
+            Size = UDim2.new(1, -24, 0, 30),
+            TextSize = 11,
+            TextColor3 = theme.muted,
+            TextWrapped = true,
+            TextYAlignment = Enum.TextYAlignment.Top,
+            Parent = parent,
+        }
+        for key, value in pairs(props or {}) do
+            options[key] = value
+        end
+        local width = 300
+        if options.Size and options.Size.X then
+            local parentWidth = 320
+            local rawParent = rawget(parent, "Size")
+            if rawParent and type(rawParent) == "userdata" then
+                parentWidth = rawParent.X.Offset + rawParent.X.Scale * 320
+            end
+            width = options.Size.X.Offset + options.Size.X.Scale * parentWidth
+        end
+        options.Size = UDim2.new(options.Size.X.Scale, options.Size.X.Offset, 0,
+            self.wrappedHeight(text, options.TextSize, width))
+        local label = self.label(parent, text, options)
+        return label
     end
 
     function self.button(parent, text, props)
@@ -4562,16 +4986,14 @@ SettingsUI.new = function(env)
 
         -- ВАЛЮТА --------------------------------------------------------------
         local currencyCard = widgets.card(scroll, {
-            Size = UDim2.new(1, 0, 0, 440),
+            Size = UDim2.new(1, 0, 0, 470),
             Position = UDim2.new(0, 0, 0, 178),
         })
         cardTitle("ВАЛЮТА", 8)
-        widgets.label(currencyCard, "Хаб не угадывает внутренние имена игры: пути берутся отсюда. Нажми «Найти баланс автоматически» — диагностика покажет найденные числа и ремуты.", {
-            Size = UDim2.new(1, -24, 0, 26),
+        widgets.hint(currencyCard, "Пути берутся отсюда. «Найти баланс автоматически» покажет, откуда игра реально отдаёт числа.", {
+            Size = UDim2.new(1, -24, 0, 0),
             Position = UDim2.new(0, 12, 0, 24),
-            TextWrapped = true,
-            TextColor3 = theme.muted,
-            TextSize = 9,
+            TextSize = 10,
         })
 
         local scanButton = widgets.button(currencyCard, "Найти баланс автоматически", {
@@ -4716,18 +5138,16 @@ SettingsUI.new = function(env)
             ctx.saveConfig(true)
             ctx.notify("Конфиг сохранён", "success")
         end)
-        widgets.label(currencyCard, "Если ремут возвращает таблицу, хаб возьмёт из неё поле coins/gems/tickets. Пока путь не указан, работает распознавание чисел на HUD игры.", {
-            Size = UDim2.new(1, -24, 0, 26),
+        widgets.hint(currencyCard, "Если ремут вернёт таблицу, хаб возьмёт поле coins/gems/tickets. Без путей работает распознавание чисел на HUD игры.", {
+            Size = UDim2.new(1, -24, 0, 0),
             Position = UDim2.new(0, 12, 0, 366),
-            TextWrapped = true,
-            TextColor3 = theme.muted,
-            TextSize = 9,
+            TextSize = 10,
         })
 
         -- АВТО-ЗАГРУЗКА -------------------------------------------------------
         local placeCard = widgets.card(scroll, {
-            Size = UDim2.new(1, 0, 0, 258),
-            Position = UDim2.new(0, 0, 0, 628),
+            Size = UDim2.new(1, 0, 0, 306),
+            Position = UDim2.new(0, 0, 0, 658),
         })
         cardTitle("АВТО-ЗАГРУЗКА И МЕСТО", 8)
         local autoReload = widgets.toggle(placeCard, "Поднимать хаб после телепорта",
@@ -4813,18 +5233,50 @@ SettingsUI.new = function(env)
                 ctx.saveConfig()
             end
         end)
-        widgets.label(placeCard, "Если хаб не поднимается сам — экзекьютор не поддерживает queue_on_teleport: запусти скрипт заново после перехода в матч.", {
-            Size = UDim2.new(1, -24, 0, 26),
+        widgets.label(placeCard, "Режим, который выбирать перед Play", {
+            Size = UDim2.new(0.5, -18, 0, 12),
             Position = UDim2.new(0, 12, 0, 194),
-            TextWrapped = true,
             TextColor3 = theme.muted,
-            TextSize = 9,
+            TextSize = 10,
+        })
+        local modeField = widgets.textBox(placeCard, "Normal", {
+            Size = UDim2.new(0.5, -18, 0, 24),
+            Position = UDim2.new(0, 12, 0, 208),
+            Text = ctx.config.places.modeName or "Normal",
+        })
+        modeField.FocusLost:Connect(function()
+            local value = tostring(modeField.Text):gsub("^%s+", ""):gsub("%s+$", "")
+            if value ~= "" then
+                ctx.config.places.modeName = value
+                ctx.saveConfig()
+            end
+        end)
+        local findButtons = widgets.button(placeCard, "Показать кнопки игры", {
+            BackgroundColor3 = theme.panelAlt,
+            Size = UDim2.new(0.5, -18, 0, 24),
+            Position = UDim2.new(0.5, 6, 0, 208),
+            TextSize = 10,
+        })
+        findButtons.MouseButton1Click:Connect(function()
+            local ok, lines = pcall(function()
+                return ctx.lobby.describeButtons(14)
+            end)
+            if not ok or not lines or #lines == 0 then
+                ctx.notify("Кнопки не найдены — открой лобби игры", "warn")
+                return
+            end
+            self.showScan(ctx, { numbers = {}, remotes = {}, hud = {} }, lines)
+        end)
+        widgets.hint(placeCard, "Вход в игру: хаб нажимает режим, потом «Play», а в матче — «Готов». Если кнопки названы иначе — посмотри их список выше и впиши имя.", {
+            Size = UDim2.new(1, -24, 0, 0),
+            Position = UDim2.new(0, 12, 0, 238),
+            TextSize = 10,
         })
 
         -- ДАННЫЕ --------------------------------------------------------------
         local dataCard = widgets.card(scroll, {
-            Size = UDim2.new(1, 0, 0, 132),
-            Position = UDim2.new(0, 0, 0, 896),
+            Size = UDim2.new(1, 0, 0, 140),
+            Position = UDim2.new(0, 0, 0, 974),
         })
         cardTitle("ДАННЫЕ", 8)
         self.refs.accountRow = widgets.label(dataCard, "аккаунт: —", {
@@ -4860,15 +5312,13 @@ SettingsUI.new = function(env)
             ctx.notify("Статистика сброшена", "info")
             ctx.refreshAll()
         end)
-        widgets.label(dataCard, "Заказы хранятся по аккаунту (UserId) и переживают перезапуск Roblox и смену аккаунта.", {
-            Size = UDim2.new(1, -24, 0, 24),
+        widgets.hint(dataCard, "Заказы хранятся по аккаунту (UserId) и переживают перезапуск Roblox и смену аккаунта.", {
+            Size = UDim2.new(1, -24, 0, 0),
             Position = UDim2.new(0, 12, 0, 94),
-            TextWrapped = true,
-            TextColor3 = theme.muted,
-            TextSize = 9,
+            TextSize = 10,
         })
 
-        scroll.CanvasSize = UDim2.new(0, 0, 0, 1040)
+        scroll.CanvasSize = UDim2.new(0, 0, 0, 1130)
         return scroll
     end
 
@@ -5798,9 +6248,12 @@ App.new = function(env)
         self.ctx = ctx
         self.widgets = widgets
 
-        local autoplay = AutoPlayModule.new({ util = Util, config = config, lobby = LobbyModule.new({ util = Util, config = config, api = api }) })
+        local lobbyModule = LobbyModule.new({ util = Util, config = config, api = api })
+        self.lobby = lobbyModule
+        local autoplay = AutoPlayModule.new({ util = Util, config = config, lobby = lobbyModule })
         self.autoplay = autoplay
         ctx.autoplay = autoplay
+        ctx.lobby = lobbyModule
 
         -- Заказы: при изменении сразу сохраняем профиль.
         orders.onChange(function(name)
