@@ -1,5 +1,5 @@
 --[[
-  TDS Hub  v1.0.1
+  TDS Hub  v1.1.0
   ------------------------------------------------------------------
   Хабы для Tower Defense Simulator: авто-загрузка после телепорта,
   живой баланс монет/гемов, статистика фарма и менеджер заказов.
@@ -127,7 +127,7 @@ MODULE_DEFS['version'] = function(require)
 local Info = {}
 
 Info.name = "TDS Hub"
-Info.version = "1.0.1"
+Info.version = "1.1.0"
 Info.repo = "s1nkyy987653e3-sketch/hub-rb"
 Info.url = "https://raw.githubusercontent.com/s1nkyy987653e3-sketch/hub-rb/main/release/TDSHub.lua"
 Info.channel = "main"
@@ -1099,6 +1099,8 @@ function Config.defaults()
         ui = {
             toggleKey = "RightShift",
             useTickets = true,
+            -- Показывать мини-меню (HUD) на экране.
+            showHud = true,
             accent = "#7C5CFF",
             -- Прозрачность окна 0..1
             transparency = 0.08,
@@ -1306,11 +1308,13 @@ Orders.new = function(env)
         local gemsBefore = Util.number(payload.gemsBefore)
         local coinsGoal = Util.number(payload.coinsGoal)
         local gemsGoal = Util.number(payload.gemsGoal)
-        if coinsGoal < 0 or gemsGoal < 0 then
+        local levelsBefore = Util.number(payload.levelsBefore)
+        local levelsGoal = Util.number(payload.levelsGoal)
+        if coinsGoal < 0 or gemsGoal < 0 or levelsGoal < 0 then
             return nil, "Цель не может быть отрицательной"
         end
-        if coinsGoal <= 0 and gemsGoal <= 0 then
-            return nil, "Нужно задать, сколько нафармить (монеты или гемы)"
+        if coinsGoal <= 0 and gemsGoal <= 0 and levelsGoal <= 0 then
+            return nil, "Нужно задать цель: монеты, гемы или уровни"
         end
         local order = {
             id = self.nextId,
@@ -1320,8 +1324,12 @@ Orders.new = function(env)
             gemsBefore = gemsBefore,
             coinsGoal = coinsGoal,
             gemsGoal = gemsGoal,
+            levelsBefore = levelsBefore,
+            levelsGoal = levelsGoal,
+            levelsEarned = 0,
             coinsAfter = coinsBefore + coinsGoal,
             gemsAfter = gemsBefore + gemsGoal,
+            levelsAfter = levelsBefore + levelsGoal,
             coinsEarned = 0,
             gemsEarned = 0,
             status = "draft", -- draft | active | paused | done | unfit
@@ -1402,18 +1410,21 @@ Orders.new = function(env)
         end
         local coinsDone = order.coinsGoal <= 0 or order.coinsEarned >= order.coinsGoal
         local gemsDone = order.gemsGoal <= 0 or order.gemsEarned >= order.gemsGoal
-        return coinsDone and gemsDone
+        local levelsDone = order.levelsGoal <= 0 or order.levelsEarned >= order.levelsGoal
+        return coinsDone and gemsDone and levelsDone
     end
 
     function self.progress(order)
         if not order then
             return 0
         end
-        local totalGoal = order.coinsGoal + order.gemsGoal
+        local totalGoal = order.coinsGoal + order.gemsGoal + order.levelsGoal
         if totalGoal <= 0 then
             return 0
         end
-        local earned = math.min(order.coinsEarned, order.coinsGoal) + math.min(order.gemsEarned, order.gemsGoal)
+        local earned = math.min(order.coinsEarned, order.coinsGoal)
+            + math.min(order.gemsEarned, order.gemsGoal)
+            + math.min(order.levelsEarned, order.levelsGoal)
         return Util.clamp((earned / totalGoal) * 100, 0, 100)
     end
 
@@ -1421,13 +1432,14 @@ Orders.new = function(env)
         return {
             coins = math.max(0, order.coinsGoal - order.coinsEarned),
             gems = math.max(0, order.gemsGoal - order.gemsEarned),
+            levels = math.max(0, order.levelsGoal - order.levelsEarned),
         }
     end
 
     -- Учёт заработка. Вызывается при каждом изменении баланса.
     -- deltaCoins/deltaGems — насколько вырос баланс с прошлого замера.
     -- Пока заказ выполняется, это прибавляется к нему; иначе — игнорируется.
-    function self.applyDelta(deltaCoins, deltaGems)
+    function self.applyDelta(deltaCoins, deltaGems, deltaLevels)
         local order = find(self.acceptedId)
         if not order or order.status ~= "active" then
             return false
@@ -1439,6 +1451,10 @@ Orders.new = function(env)
         end
         if deltaGems and deltaGems > 0 then
             order.gemsEarned = order.gemsEarned + deltaGems
+            changed = true
+        end
+        if deltaLevels and deltaLevels > 0 then
+            order.levelsEarned = (order.levelsEarned or 0) + deltaLevels
             changed = true
         end
         if not changed then
@@ -1456,6 +1472,11 @@ Orders.new = function(env)
             emit("progress", order)
         end
         return true
+    end
+
+    -- Ручное добавление прогресса (например, засчитанные уровни или победы).
+    function self.addEarned(coins, gems, levels)
+        return self.applyDelta(coins or 0, gems or 0, levels or 0)
     end
 
     -- Сериализация ---------------------------------------------------------------
@@ -1490,10 +1511,14 @@ Orders.new = function(env)
                     gemsBefore = Util.number(raw.gemsBefore),
                     coinsGoal = Util.number(raw.coinsGoal),
                     gemsGoal = Util.number(raw.gemsGoal),
+                    levelsBefore = Util.number(raw.levelsBefore),
+                    levelsGoal = Util.number(raw.levelsGoal),
+                    levelsEarned = Util.number(raw.levelsEarned),
                     coinsEarned = Util.number(raw.coinsEarned),
                     gemsEarned = Util.number(raw.gemsEarned),
                     coinsAfter = Util.number(raw.coinsAfter),
                     gemsAfter = Util.number(raw.gemsAfter),
+                    levelsAfter = Util.number(raw.levelsAfter),
                     status = tostring(raw.status or "draft"),
                     createdAt = Util.number(raw.createdAt),
                     acceptedAt = raw.acceptedAt and Util.number(raw.acceptedAt) or nil,
@@ -2830,6 +2855,10 @@ end
 
 MODULE_DEFS['ui.widgets'] = function(require)
 -- Создание элементов интерфейса (без внешних библиотек, чтобы файл был один).
+--
+-- Раскладка намеренно «ручная»: позиции и высоты задаются явно, без
+-- AutomaticSize. В игре AutomaticSize на nested-фреймах ведёт себя непредсказуемо
+-- (карточки схлопывались в ноль), а фиксированные размеры работают всегда.
 local Widgets = {}
 
 Widgets.new = function(env)
@@ -2925,7 +2954,7 @@ Widgets.new = function(env)
 
     function self.button(parent, text, props)
         local options = {
-            BackgroundColor3 = theme.caption or theme.panelAlt,
+            BackgroundColor3 = theme.panelAlt,
             AutoButtonColor = false,
             Font = theme.fontBold,
             TextSize = 13,
@@ -2939,15 +2968,18 @@ Widgets.new = function(env)
         end
         local button = self.create("TextButton", options)
         if button then
-            self.corner(button, props and props.CornerRadius or theme.radiusSmall)
+            self.corner(button, theme.radiusSmall)
             local baseColor = button.BackgroundColor3
+            local function lighten(amount)
+                return Color3.fromRGB(
+                    math.min(255, math.floor(baseColor.R * 255 + amount)),
+                    math.min(255, math.floor(baseColor.G * 255 + amount)),
+                    math.min(255, math.floor(baseColor.B * 255 + amount))
+                )
+            end
             button.MouseEnter:Connect(function()
                 pcall(function()
-                    button.BackgroundColor3 = Color3.fromRGB(
-                        math.min(255, baseColor.R * 255 + 22),
-                        math.min(255, baseColor.G * 255 + 22),
-                        math.min(255, baseColor.B * 255 + 22)
-                    )
+                    button.BackgroundColor3 = lighten(22)
                 end)
             end)
             button.MouseLeave:Connect(function()
@@ -2982,13 +3014,13 @@ Widgets.new = function(env)
         return box
     end
 
+    -- Скролл-контейнер. Высоту полотна (CanvasSize) задаёт вызывающий код.
     function self.scroll(parent, props)
         local options = {
             BackgroundTransparency = 1,
             BorderSizePixel = 0,
             ScrollBarThickness = 4,
             CanvasSize = UDim2.new(0, 0, 0, 0),
-            AutomaticCanvasSize = Enum.AutomaticSize.Y,
             ScrollingDirection = Enum.ScrollingDirection.Y,
             Parent = parent,
         }
@@ -2996,22 +3028,39 @@ Widgets.new = function(env)
             options[key] = value
         end
         local frame = self.create("ScrollingFrame", options)
-        self.create("UIPadding", {
-            PaddingRight = UDim.new(0, 6),
-            PaddingTop = UDim.new(0, 2),
-            PaddingBottom = UDim.new(0, 2),
-            Parent = frame,
-        })
-        self.create("UIListLayout", {
-            Padding = UDim.new(0, 8),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            Parent = frame,
-        })
         return frame
     end
 
-    -- Вертикальный список внутри карточки: элементы не накладываются друг на друга,
-    -- а высота карточки подстраивается сама.
+    -- Карточка фиксированной высоты (элементы внутри позиционируются вручную).
+    function self.card(parent, props)
+        local options = {
+            BackgroundColor3 = theme.card,
+            Size = UDim2.new(1, 0, 0, 0),
+            BorderSizePixel = 0,
+            Parent = parent,
+        }
+        for key, value in pairs(props or {}) do
+            options[key] = value
+        end
+        local card = self.create("Frame", options)
+        self.corner(card, theme.radius)
+        return card
+    end
+
+    function self.divider(parent, props)
+        local options = {
+            BackgroundColor3 = theme.stroke,
+            BackgroundTransparency = 0.4,
+            Size = UDim2.new(1, 0, 0, 1),
+            BorderSizePixel = 0,
+            Parent = parent,
+        }
+        for key, value in pairs(props or {}) do
+            options[key] = value
+        end
+        return self.create("Frame", options)
+    end
+
     function self.vlist(parent, padding)
         return self.create("UIListLayout", {
             Padding = UDim.new(0, padding or 6),
@@ -3020,12 +3069,14 @@ Widgets.new = function(env)
         })
     end
 
-    function self.divider(parent, props)
-        return self.create("Frame", {
-            BackgroundColor3 = theme.stroke,
-            Size = UDim2.new(1, 0, 0, 1),
-            BorderSizePixel = 0,
-            Parent = parent,
+    -- Заголовок карточки с иконкой-слешем слева.
+    function self.cardTitle(card, text, color)
+        return self.label(card, text, {
+            Size = UDim2.new(1, 0, 0, 14),
+            Position = UDim2.new(0, 12, 0, 8),
+            TextColor3 = color or theme.muted,
+            TextSize = 10,
+            Font = theme.fontBold,
         })
     end
 
@@ -3036,9 +3087,10 @@ Widgets.new = function(env)
         })
         self.corner(row, theme.radiusSmall)
         self.label(row, labelText, {
-            Size = UDim2.new(1, -70, 1, 0),
+            Size = UDim2.new(1, -74, 1, 0),
             Position = UDim2.new(0, 12, 0, 0),
-            TextSize = 13,
+            TextSize = 12,
+            TextWrapped = true,
         })
         local track = self.frame(row, {
             BackgroundColor3 = initial and theme.accent or theme.stroke,
@@ -3101,44 +3153,27 @@ Widgets.new = function(env)
         return track
     end
 
-    function self.card(parent, props)
+    -- Строка «подпись — значение» фиксированной высоты.
+    function self.statRow(parent, title, props)
         local options = {
-            BackgroundColor3 = theme.card,
-            Size = UDim2.new(1, 0, 0, 0),
-            AutomaticSize = Enum.AutomaticSize.Y,
-            Parent = parent,
+            BackgroundTransparency = 1,
+            Size = UDim2.new(1, 0, 0, 18),
         }
         for key, value in pairs(props or {}) do
             options[key] = value
         end
-        local card = self.create("Frame", options)
-        self.corner(card, theme.radius)
-        self.create("UIPadding", {
-            PaddingTop = UDim.new(0, 10),
-            PaddingBottom = UDim.new(0, 10),
-            PaddingLeft = UDim.new(0, 12),
-            PaddingRight = UDim.new(0, 12),
-            Parent = card,
-        })
-        return card
-    end
-
-    function self.statRow(parent, title)
-        local row = self.frame(parent, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 22),
-        })
+        local row = self.frame(parent, options)
         self.label(row, title, {
-            Size = UDim2.new(0.55, 0, 1, 0),
+            Size = UDim2.new(0.58, 0, 1, 0),
             TextColor3 = theme.muted,
-            TextSize = 13,
+            TextSize = 12,
         })
         local value = self.label(row, "—", {
-            Size = UDim2.new(0.45, -4, 1, 0),
-            Position = UDim2.new(0.55, 0, 0, 0),
+            Size = UDim2.new(0.42, -2, 1, 0),
+            Position = UDim2.new(0.58, 0, 0, 0),
             TextColor3 = theme.text,
             TextXAlignment = Enum.TextXAlignment.Right,
-            TextSize = 13,
+            TextSize = 12,
             Font = theme.fontBold,
         })
         row.setValue = function(text, color)
@@ -3154,26 +3189,38 @@ Widgets.new = function(env)
         local chip = self.create("TextLabel", {
             BackgroundColor3 = color or theme.panelAlt,
             Font = theme.fontBold,
-            TextSize = 11,
+            TextSize = 10,
             TextColor3 = theme.text,
             Text = text or "",
-            Size = UDim2.new(0, 0, 0, 20),
-            AutomaticSize = Enum.AutomaticSize.X,
             BorderSizePixel = 0,
             Parent = parent,
         })
         self.corner(chip, UDim.new(1, 0))
-        self.create("UIPadding", {
-            PaddingLeft = UDim.new(0, 8),
-            PaddingRight = UDim.new(0, 8),
-            Parent = chip,
-        })
         chip.setColor = function(newColor)
             pcall(function()
                 chip.BackgroundColor3 = newColor
             end)
         end
         return chip
+    end
+
+    -- Поле ввода с подписью сверху; height = высота под подпись + поле.
+    function self.field(parent, caption, placeholder, value)
+        local holder = self.frame(parent, {
+            BackgroundTransparency = 1,
+            Size = UDim2.new(1, 0, 0, 44),
+        })
+        self.label(holder, caption, {
+            Size = UDim2.new(1, 0, 0, 14),
+            TextColor3 = theme.muted,
+            TextSize = 10,
+        })
+        local box = self.textBox(holder, placeholder, {
+            Size = UDim2.new(1, 0, 0, 28),
+            Position = UDim2.new(0, 0, 0, 15),
+            Text = value or "",
+        })
+        return box, holder
     end
 
     return self
@@ -3323,6 +3370,47 @@ Hud.new = function(env)
         visible = true,
     }
 
+    local function panelDraggable(panel)
+        local dragging = false
+        local startPos = nil
+        local pressPos = nil
+        panel.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1
+                or input.UserInputType == Enum.UserInputType.Touch then
+                dragging = true
+                pressPos = input.Position
+                startPos = panel.Position
+            end
+        end)
+        panel.InputEnded:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1
+                or input.UserInputType == Enum.UserInputType.Touch then
+                dragging = false
+            end
+        end)
+        local api = env.api
+        local services = api and api.services()
+        local inputService = services and services.userInput
+        if inputService then
+            pcall(function()
+                inputService.InputChanged:Connect(function(input)
+                    if not dragging or not pressPos then
+                        return
+                    end
+                    if input.UserInputType ~= Enum.UserInputType.MouseMovement
+                        and input.UserInputType ~= Enum.UserInputType.Touch then
+                        return
+                    end
+                    local delta = input.Position - pressPos
+                    panel.Position = UDim2.new(
+                        startPos.X.Scale, startPos.X.Offset + delta.X,
+                        startPos.Y.Scale, startPos.Y.Offset + delta.Y
+                    )
+                end)
+            end)
+        end
+    end
+
     local function parentGui()
         local api = env.api
         if not api then
@@ -3362,106 +3450,78 @@ Hud.new = function(env)
         local panel = widgets.frame(gui, {
             BackgroundColor3 = theme.panel,
             BackgroundTransparency = theme.transparency,
-            Size = UDim2.new(0, 230, 0, 0),
-            AutomaticSize = Enum.AutomaticSize.Y,
+            Size = UDim2.new(0, 216, 0, 168),
             Position = UDim2.new(0, 16, 0, 16),
         })
         widgets.corner(panel, theme.radius)
         widgets.stroke(panel, theme.stroke, 1)
-        widgets.create("UIPadding", {
-            PaddingTop = UDim.new(0, 10),
-            PaddingBottom = UDim.new(0, 10),
-            PaddingLeft = UDim.new(0, 12),
-            PaddingRight = UDim.new(0, 12),
-            Parent = panel,
-        })
-        widgets.create("UIListLayout", {
-            Padding = UDim.new(0, 4),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            Parent = panel,
-        })
+        panelDraggable(panel)
 
-        local titleRow = widgets.frame(panel, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 20),
-            LayoutOrder = 1,
-        })
-        widgets.label(titleRow, "TDS HUB", {
-            Size = UDim2.new(0.6, 0, 1, 0),
+        local titleRow = widgets.label(panel, "TDS HUB", {
+            Size = UDim2.new(0, 100, 0, 18),
+            Position = UDim2.new(0, 10, 0, 6),
             TextColor3 = theme.accent,
             Font = theme.fontBold,
-            TextSize = 13,
+            TextSize = 12,
         })
-        local status = widgets.label(titleRow, "ожидание", {
-            Size = UDim2.new(0.4, 0, 1, 0),
-            Position = UDim2.new(0.6, 0, 0, 0),
+        local status = widgets.label(panel, "—", {
+            Size = UDim2.new(0, 96, 0, 18),
+            Position = UDim2.new(1, -106, 0, 6),
             TextXAlignment = Enum.TextXAlignment.Right,
-            TextColor3 = theme.muted,
-            TextSize = 11,
-        })
-        self.labels.status = status
-
-        local function moneyRow(order, icon, color, initial)
-            local row = widgets.frame(panel, {
-                BackgroundTransparency = 1,
-                Size = UDim2.new(1, 0, 0, 24),
-                LayoutOrder = order,
-            })
-            widgets.label(row, icon, {
-                Size = UDim2.new(0, 16, 1, 0),
-                TextColor3 = color,
-                TextSize = 15,
-                Font = theme.fontBold,
-            })
-            local value = widgets.label(row, initial, {
-                Size = UDim2.new(1, -20, 1, 0),
-                Position = UDim2.new(0, 20, 0, 0),
-                TextSize = 15,
-                Font = theme.fontBold,
-            })
-            return value
-        end
-
-        self.labels.coins = moneyRow(2, "●", theme.yellow, "0")
-        self.labels.gems = moneyRow(3, "◆", theme.blue, "0")
-        self.labels.tickets = moneyRow(4, "▲", theme.green, "0")
-        self.labels.ticketsRow = self.labels.tickets.Parent
-
-        local sourceRow = widgets.frame(panel, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 16),
-            LayoutOrder = 4,
-        })
-        self.labels.source = widgets.label(sourceRow, "источник: —", {
-            Size = UDim2.new(1, 0, 1, 0),
             TextColor3 = theme.muted,
             TextSize = 10,
         })
+        self.labels.status = status
 
-        self.labels.game = widgets.label(panel, "матч: —", {
-            Size = UDim2.new(1, 0, 0, 18),
+        local function moneyRow(y, icon, color, initial)
+            widgets.label(panel, icon, {
+                Size = UDim2.new(0, 14, 0, 20),
+                Position = UDim2.new(0, 10, 0, y),
+                TextColor3 = color,
+                TextSize = 13,
+                Font = theme.fontBold,
+            })
+            return widgets.label(panel, initial, {
+                Size = UDim2.new(1, -34, 0, 20),
+                Position = UDim2.new(0, 26, 0, y),
+                TextSize = 13,
+                Font = theme.fontBold,
+            })
+        end
+
+        self.labels.coins = moneyRow(24, "●", theme.yellow, "—")
+        self.labels.gems = moneyRow(44, "◆", theme.blue, "—")
+        self.labels.tickets = moneyRow(64, "▲", theme.green, "—")
+        self.labels.ticketsRow = self.labels.tickets.Parent
+
+        self.labels.source = widgets.label(panel, "источник: —", {
+            Size = UDim2.new(1, -20, 0, 14),
+            Position = UDim2.new(0, 10, 0, 86),
             TextColor3 = theme.muted,
-            TextSize = 11,
-            LayoutOrder = 5,
+            TextSize = 9,
         })
-
-        self.labels.order = widgets.label(panel, "заказ: не принят", {
-            Size = UDim2.new(1, 0, 0, 18),
+        self.labels.game = widgets.label(panel, "матч: —", {
+            Size = UDim2.new(1, -20, 0, 14),
+            Position = UDim2.new(0, 10, 0, 100),
             TextColor3 = theme.muted,
-            TextSize = 11,
-            TextWrapped = true,
-            LayoutOrder = 6,
+            TextSize = 9,
+        })
+        self.labels.order = widgets.label(panel, "заказ: не принят", {
+            Size = UDim2.new(1, -20, 0, 14),
+            Position = UDim2.new(0, 10, 0, 114),
+            TextColor3 = theme.muted,
+            TextSize = 9,
         })
 
         self.progress = widgets.progress(panel, 0, theme.accent)
-        self.progress.LayoutOrder = 7
-        self.progress.Visible = false
+        self.progress.Size = UDim2.new(1, -20, 0, 6)
+        self.progress.Position = UDim2.new(0, 10, 0, 130)
 
         local openButton = widgets.button(panel, "Открыть меню  [RShift]", {
             BackgroundColor3 = theme.accent,
-            Size = UDim2.new(1, 0, 0, 26),
-            TextSize = 12,
-            LayoutOrder = 8,
+            Size = UDim2.new(1, -20, 0, 22),
+            Position = UDim2.new(0, 10, 0, 140),
+            TextSize = 10,
         })
         openButton.MouseButton1Click:Connect(function()
             if env.onOpenWindow then
@@ -3554,7 +3614,7 @@ end
 
 MODULE_DEFS['ui.farm'] = function(require)
 -- Раздел «Фарм»: баланс, заработок за игру, длительность, доход в час,
--- переключатель тикетов и настройки авто-входа в матч.
+-- переключатели и кнопки. Все высоты заданы явно — карточки не схлопываются.
 local FarmTab = {}
 
 FarmTab.new = function(env)
@@ -3563,7 +3623,36 @@ FarmTab.new = function(env)
     local widgets = env.widgets
     local Util = env.util
 
-    local self = { rows = {}, refs = {} }
+    local self = { refs = {} }
+
+    local function moneyBlock(parent, x, width, icon, color, caption)
+        local holder = widgets.frame(parent, {
+            BackgroundColor3 = theme.panelAlt,
+            Size = UDim2.new(width, -6, 1, 0),
+            Position = UDim2.new(x, 0, 0, 0),
+        })
+        widgets.corner(holder, theme.radiusSmall)
+        widgets.label(holder, icon, {
+            Size = UDim2.new(0, 20, 0, 22),
+            Position = UDim2.new(0, 10, 0, 8),
+            TextColor3 = color,
+            TextSize = 16,
+            Font = theme.fontBold,
+        })
+        local value = widgets.label(holder, "—", {
+            Size = UDim2.new(1, -36, 0, 22),
+            Position = UDim2.new(0, 32, 0, 6),
+            TextSize = 16,
+            Font = theme.fontBold,
+        })
+        local cap = widgets.label(holder, caption, {
+            Size = UDim2.new(1, -36, 0, 14),
+            Position = UDim2.new(0, 32, 0, 27),
+            TextColor3 = theme.muted,
+            TextSize = 9,
+        })
+        return value, cap
+    end
 
     function self.build(parent, ctx)
         self.ctx = ctx
@@ -3572,167 +3661,143 @@ FarmTab.new = function(env)
         })
         self.refs.scroll = scroll
 
-        -- Баланс ---------------------------------------------------------------
-        local balanceCard = widgets.card(scroll)
-        balanceCard.LayoutOrder = 1
-        widgets.vlist(balanceCard, 6)
-        local header = widgets.frame(balanceCard, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 20),
-            LayoutOrder = 1,
+        -- БАЛАНС ---------------------------------------------------------------
+        local balanceCard = widgets.card(scroll, {
+            Size = UDim2.new(1, 0, 0, 190),
+            Position = UDim2.new(0, 0, 0, 0),
         })
-        widgets.label(header, "БАЛАНС", {
-            Size = UDim2.new(0.5, 0, 1, 0),
-            TextColor3 = theme.muted,
-            TextSize = 11,
-            Font = theme.fontBold,
-        })
-        self.refs.balanceChip = widgets.chip(header, "—", theme.panelAlt)
-        self.refs.balanceChip.Position = UDim2.new(1, -90, 0, 0)
-        self.refs.balanceChip.Size = UDim2.new(0, 88, 0, 20)
+        widgets.cardTitle(balanceCard, "БАЛАНС")
+        self.refs.balanceChip = widgets.chip(balanceCard, "—", theme.panelAlt)
+        self.refs.balanceChip.Size = UDim2.new(0, 84, 0, 18)
+        self.refs.balanceChip.Position = UDim2.new(1, -96, 0, 7)
         self.refs.balanceChip.TextXAlignment = Enum.TextXAlignment.Center
 
         local moneyRow = widgets.frame(balanceCard, {
             BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 44),
-            LayoutOrder = 2,
+            Size = UDim2.new(1, -24, 0, 44),
+            Position = UDim2.new(0, 12, 0, 30),
         })
-        local function moneyBlock(x, icon, color, caption)
-            local holder = widgets.frame(moneyRow, {
-                BackgroundColor3 = theme.panelAlt,
-                Size = UDim2.new(0.5, -6, 1, 0),
-                Position = UDim2.new(x, 0, 0, 0),
-            })
-            widgets.corner(holder, theme.radiusSmall)
-            widgets.label(holder, icon, {
-                Size = UDim2.new(0, 20, 1, 0),
-                Position = UDim2.new(0, 10, 0, 0),
-                TextColor3 = color,
-                TextSize = 18,
-                Font = theme.fontBold,
-            })
-            local value = widgets.label(holder, "—", {
-                Size = UDim2.new(1, -36, 0, 22),
-                Position = UDim2.new(0, 32, 0, 6),
-                TextSize = 17,
-                Font = theme.fontBold,
-            })
-            local cap = widgets.label(holder, caption, {
-                Size = UDim2.new(1, -36, 0, 14),
-                Position = UDim2.new(0, 32, 0, 26),
-                TextColor3 = theme.muted,
-                TextSize = 10,
-            })
-            return value, cap
-        end
-        self.refs.coins, self.refs.coinsCap = moneyBlock(0, "●", theme.yellow, "монеты")
-        self.refs.gems, self.refs.gemsCap = moneyBlock(0.5, "◆", theme.blue, "гемы")
-        local ticketsRow = widgets.frame(balanceCard, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 44),
-            LayoutOrder = 3,
-        })
-        local ticketsHolder = widgets.frame(ticketsRow, {
+        self.refs.coins, self.refs.coinsCap = moneyBlock(moneyRow, 0, 0.5, "●", theme.yellow, "монеты")
+        self.refs.gems, self.refs.gemsCap = moneyBlock(moneyRow, 0.5, 0.5, "◆", theme.blue, "гемы")
+
+        self.refs.ticketsRow = widgets.frame(balanceCard, {
             BackgroundColor3 = theme.panelAlt,
-            Size = UDim2.new(1, 0, 1, 0),
+            Size = UDim2.new(1, -24, 0, 42),
+            Position = UDim2.new(0, 12, 0, 80),
         })
-        widgets.corner(ticketsHolder, theme.radiusSmall)
-        widgets.label(ticketsHolder, "▲", {
-            Size = UDim2.new(0, 20, 1, 0),
-            Position = UDim2.new(0, 10, 0, 0),
+        widgets.corner(self.refs.ticketsRow, theme.radiusSmall)
+        widgets.label(self.refs.ticketsRow, "▲", {
+            Size = UDim2.new(0, 20, 0, 22),
+            Position = UDim2.new(0, 10, 0, 6),
             TextColor3 = theme.green,
-            TextSize = 18,
+            TextSize = 16,
             Font = theme.fontBold,
         })
-        self.refs.ticketsValue = widgets.label(ticketsHolder, "—", {
-            Size = UDim2.new(0.5, -36, 0, 22),
-            Position = UDim2.new(0, 32, 0, 6),
-            TextSize = 17,
+        self.refs.ticketsValue = widgets.label(self.refs.ticketsRow, "—", {
+            Size = UDim2.new(1, -36, 0, 22),
+            Position = UDim2.new(0, 32, 0, 4),
+            TextSize = 16,
             Font = theme.fontBold,
         })
-        self.refs.ticketsCap = widgets.label(ticketsHolder, "тикеты · выключены в настройках", {
-            Size = UDim2.new(0.6, -36, 0, 14),
-            Position = UDim2.new(0, 32, 0, 26),
+        self.refs.ticketsCap = widgets.label(self.refs.ticketsRow, "тикеты", {
+            Size = UDim2.new(1, -36, 0, 14),
+            Position = UDim2.new(0, 32, 0, 25),
+            TextColor3 = theme.muted,
+            TextSize = 9,
+        })
+
+        local sourceLabel = widgets.label(balanceCard, "источник: —", {
+            Size = UDim2.new(1, -24, 0, 14),
+            Position = UDim2.new(0, 12, 0, 128),
             TextColor3 = theme.muted,
             TextSize = 10,
         })
-        self.refs.ticketsRow = ticketsRow
+        self.refs.source = sourceLabel
 
-        -- Статистика фарма ----------------------------------------------------
-        local farmCard = widgets.card(scroll)
-        farmCard.LayoutOrder = 2
-        widgets.vlist(farmCard, 6)
-        widgets.label(farmCard, "ФАРМ", {
-            Size = UDim2.new(1, 0, 0, 18),
-            TextColor3 = theme.muted,
+        local refresh = widgets.button(balanceCard, "Обновить баланс", {
+            BackgroundColor3 = theme.panelAlt,
+            Size = UDim2.new(1, -24, 0, 26),
+            Position = UDim2.new(0, 12, 0, 148),
             TextSize = 11,
-            Font = theme.fontBold,
         })
-        local farmBody = widgets.frame(farmCard, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 0),
-            AutomaticSize = Enum.AutomaticSize.Y,
-            LayoutOrder = 2,
-        })
-        widgets.create("UIListLayout", {
-            Padding = UDim.new(0, 2),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            Parent = farmBody,
-        })
-        self.refs.lastCoins = widgets.statRow(farmBody, "Получено монет за игру")
-        self.refs.lastGems = widgets.statRow(farmBody, "Получено гемов за игру")
-        self.refs.duration = widgets.statRow(farmBody, "Длительность игры")
-        self.refs.coinsPerHour = widgets.statRow(farmBody, "Монет в час")
-        self.refs.gemsPerHour = widgets.statRow(farmBody, "Гемов в час")
-        self.refs.games = widgets.statRow(farmBody, "Игр в сессии")
-        self.refs.session = widgets.statRow(farmBody, "Всего за сессию")
+        refresh.MouseButton1Click:Connect(function()
+            ctx.refreshNow()
+            ctx.notify("Баланс запрошен заново", "info")
+        end)
 
-        -- Настройки фарма -----------------------------------------------------
-        local optionsCard = widgets.card(scroll)
-        optionsCard.LayoutOrder = 3
-        widgets.vlist(optionsCard, 6)
-        widgets.label(optionsCard, "НАСТРОЙКИ ФАРМА", {
-            Size = UDim2.new(1, 0, 0, 18),
-            TextColor3 = theme.muted,
+        -- ФАРМ ----------------------------------------------------------------
+        local farmCard = widgets.card(scroll, {
+            Size = UDim2.new(1, 0, 0, 194),
+            Position = UDim2.new(0, 0, 0, 200),
         })
-        local optionsBody = widgets.frame(optionsCard, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 0),
-            AutomaticSize = Enum.AutomaticSize.Y,
-            LayoutOrder = 2,
+        widgets.cardTitle(farmCard, "ФАРМ")
+        self.refs.lastCoins = widgets.statRow(farmCard, "Монет за последнюю игру", {
+            Position = UDim2.new(0, 12, 0, 30),
+            Size = UDim2.new(1, -24, 0, 18),
         })
-        widgets.create("UIListLayout", {
-            Padding = UDim.new(0, 6),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            Parent = optionsBody,
+        self.refs.lastGems = widgets.statRow(farmCard, "Гемов за последнюю игру", {
+            Position = UDim2.new(0, 12, 0, 52),
+            Size = UDim2.new(1, -24, 0, 18),
         })
-        self.refs.tickets = widgets.toggle(optionsBody, "Использовать тикеты", ctx.config.ui.useTickets, function(value)
+        self.refs.duration = widgets.statRow(farmCard, "Длительность игры", {
+            Position = UDim2.new(0, 12, 0, 74),
+            Size = UDim2.new(1, -24, 0, 18),
+        })
+        self.refs.coinsPerHour = widgets.statRow(farmCard, "Монет в час", {
+            Position = UDim2.new(0, 12, 0, 96),
+            Size = UDim2.new(1, -24, 0, 18),
+        })
+        self.refs.gemsPerHour = widgets.statRow(farmCard, "Гемов в час", {
+            Position = UDim2.new(0, 12, 0, 118),
+            Size = UDim2.new(1, -24, 0, 18),
+        })
+        self.refs.games = widgets.statRow(farmCard, "Игр за сессию", {
+            Position = UDim2.new(0, 12, 0, 140),
+            Size = UDim2.new(1, -24, 0, 18),
+        })
+        self.refs.session = widgets.statRow(farmCard, "Всего за сессию", {
+            Position = UDim2.new(0, 12, 0, 162),
+            Size = UDim2.new(1, -24, 0, 18),
+        })
+
+        -- НАСТРОЙКИ ФАРМА ------------------------------------------------------
+        local optionsCard = widgets.card(scroll, {
+            Size = UDim2.new(1, 0, 0, 222),
+            Position = UDim2.new(0, 0, 0, 404),
+        })
+        widgets.cardTitle(optionsCard, "НАСТРОЙКИ ФАРМА")
+
+        self.refs.tickets = widgets.toggle(optionsCard, "Использовать тикеты", ctx.config.ui.useTickets, function(value)
             ctx.config.ui.useTickets = value
             ctx.saveConfig()
             if not value then
-                -- Тикеты перестаём читать, чтобы не тратить вызовы ремутов.
-                ctx.state.setCurrency(nil, nil, nil, nil, nil)
                 ctx.state.ticketsKnown = false
             end
             ctx.refreshNow()
-            ctx.notify("Тикеты: " .. (value and "учитываются в фарме" or "не используются"), "warn")
+            ctx.notify("Тикеты: " .. (value and "учитываются" or "не используются"), "warn")
         end)
-        self.refs.autoPlay = widgets.toggle(optionsBody, "Авто-вход в матч из лобби", ctx.config.autoplay.enabled, function(value)
+        self.refs.tickets.Position = UDim2.new(0, 12, 0, 28)
+        self.refs.tickets.Size = UDim2.new(1, -24, 0, 34)
+
+        self.refs.autoPlay = widgets.toggle(optionsCard, "Авто-вход в матч из лобби", ctx.config.autoplay.enabled, function(value)
             ctx.config.autoplay.enabled = value
             ctx.saveConfig()
         end)
-        self.refs.autoAccept = widgets.toggle(optionsBody, "Авто-принятие заказа", ctx.config.autoplay.autoAcceptOrders, function(value)
+        self.refs.autoPlay.Position = UDim2.new(0, 12, 0, 66)
+        self.refs.autoPlay.Size = UDim2.new(1, -24, 0, 34)
+
+        self.refs.autoAccept = widgets.toggle(optionsCard, "Авто-принятие заказа", ctx.config.autoplay.autoAcceptOrders, function(value)
             ctx.config.autoplay.autoAcceptOrders = value
             ctx.saveConfig()
         end)
+        self.refs.autoAccept.Position = UDim2.new(0, 12, 0, 104)
+        self.refs.autoAccept.Size = UDim2.new(1, -24, 0, 34)
 
-        local buttons = widgets.frame(optionsBody, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 30),
-        })
-        local playNow = widgets.button(buttons, "Играть сейчас", {
+        local playNow = widgets.button(optionsCard, "Играть сейчас", {
             BackgroundColor3 = theme.accent,
-            Size = UDim2.new(0.5, -4, 1, 0),
+            Size = UDim2.new(0.5, -18, 0, 30),
+            Position = UDim2.new(0, 12, 0, 146),
+            TextSize = 11,
         })
         playNow.MouseButton1Click:Connect(function()
             local ok, reason = ctx.autoplay.tryPlay(true)
@@ -3742,44 +3807,54 @@ FarmTab.new = function(env)
                 ctx.notify("Не получилось: " .. tostring(reason), "error")
             end
         end)
-        local refresh = widgets.button(buttons, "Обновить баланс", {
+
+        local hideButton = widgets.button(optionsCard, "Свернуть в кнопку", {
             BackgroundColor3 = theme.panelAlt,
-            Size = UDim2.new(0.5, -4, 1, 0),
-            Position = UDim2.new(0.5, 4, 0, 0),
+            Size = UDim2.new(0.5, -18, 0, 30),
+            Position = UDim2.new(0.5, 6, 0, 146),
+            TextSize = 11,
         })
-        refresh.MouseButton1Click:Connect(function()
-            ctx.refreshNow()
-            ctx.notify("Баланс запрошен заново", "info")
+        hideButton.MouseButton1Click:Connect(function()
+            if ctx.minimizeWindow then
+                ctx.minimizeWindow()
+            end
         end)
 
-        widgets.label(optionsBody, "Тикеты: в TDS это отдельная валюта. Пока переключатель включён, хаб читает и показывает тикеты. Выключи, если тикеты в игре не нужны — тогда хаб их не запрашивает.", {
-            Size = UDim2.new(1, 0, 0, 40),
+        widgets.label(optionsCard, "Тикеты — отдельная валюта TDS. Пока переключатель включён, хаб их читает и показывает; выключи, чтобы не тратить запросы к игре.", {
+            Size = UDim2.new(1, -24, 0, 26),
+            Position = UDim2.new(0, 12, 0, 184),
             TextWrapped = true,
             TextColor3 = theme.muted,
-            TextSize = 10,
+            TextSize = 9,
         })
 
+        scroll.CanvasSize = UDim2.new(0, 0, 0, 636)
         return scroll
     end
 
     function self.update(state, tracker)
-        local snap = state.snapshot and state:snapshot() or state
         local refs = self.refs
+        if not refs.coins then
+            return
+        end
+        local snap = state.snapshot and state:snapshot() or state
         refs.coins.Text = snap.coinsKnown and Util.groupNumber(snap.coins) or "—"
         refs.gems.Text = snap.gemsKnown and Util.groupNumber(snap.gems) or "—"
         refs.coinsCap.Text = "монеты · " .. (snap.coinsKnown and Util.shortNumber(snap.coins) or "?")
         refs.gemsCap.Text = "гемы · " .. (snap.gemsKnown and Util.shortNumber(snap.gems) or "?")
-        if refs.ticketsRow then
-            local useTickets = self.ctx and self.ctx.config.ui.useTickets
-            refs.ticketsRow.Visible = useTickets == true
-        end
-        if refs.ticketsValue then
-            refs.ticketsValue.Text = snap.ticketsKnown and Util.groupNumber(snap.tickets) or "—"
-            refs.ticketsCap.Text = snap.ticketsKnown and ("тикеты · " .. Util.shortNumber(snap.tickets)) or "тикеты · нет данных"
-        end
-        refs.balanceChip.Text = snap.placeKind == "game" and "матч" or (snap.placeKind == "lobby" and "лобби" or "место ?")
+
+        local useTickets = self.ctx and self.ctx.config.ui.useTickets
+        refs.ticketsRow.Visible = useTickets == true
+        refs.ticketsValue.Text = snap.ticketsKnown and Util.groupNumber(snap.tickets) or "—"
+        refs.ticketsCap.Text = snap.ticketsKnown
+            and ("тикеты · " .. Util.shortNumber(snap.tickets))
+            or "тикеты · нет данных"
+
+        refs.balanceChip.Text = snap.placeKind == "game" and "в матче"
+            or (snap.placeKind == "lobby" and "в лобби" or "место ?")
         refs.balanceChip.setColor(snap.placeKind == "game" and theme.greenDark
             or (snap.placeKind == "lobby" and Color3.fromRGB(90, 70, 20) or theme.panelAlt))
+        refs.source.Text = "источник: " .. tostring(snap.currencySource or "—")
 
         local stats = tracker.stats()
         local last = stats.lastGame
@@ -3788,13 +3863,15 @@ FarmTab.new = function(env)
         local duration = stats.inGame and stats.elapsed or (last and last.duration or 0)
         refs.lastCoins.setValue(Util.shortNumber(coins), coins > 0 and theme.green or theme.text)
         refs.lastGems.setValue(Util.shortNumber(gems), gems > 0 and theme.green or theme.text)
-        refs.duration.setValue(stats.inGame and (Util.formatDuration(duration) .. " · идёт") or Util.formatDuration(duration))
+        refs.duration.setValue(stats.inGame
+            and (Util.formatDuration(duration) .. " · идёт")
+            or Util.formatDuration(duration))
         refs.coinsPerHour.setValue(Util.shortNumber(stats.perHourCoins))
         refs.gemsPerHour.setValue(Util.shortNumber(stats.perHourGems))
         refs.games.setValue(tostring(stats.gamesTotal))
         refs.session.setValue(Util.shortNumber(stats.coinsTotal) .. " / " .. Util.shortNumber(stats.gemsTotal))
-        if refs.tickets.setValue and not refs.tickets.__synced then
-            refs.tickets.setValue(self.ctx and self.ctx.config.ui.useTickets)
+        if refs.tickets.setValue then
+            refs.tickets.setValue(useTickets)
         end
     end
 
@@ -3806,6 +3883,7 @@ end
 
 MODULE_DEFS['ui.orders_ui'] = function(require)
 -- Раздел «Заказы»: подразделы «Создать заказ» и «Активные заказы».
+-- Все размеры явные: карточки не зависят от AutomaticSize.
 local OrdersUI = {}
 
 OrdersUI.new = function(env)
@@ -3816,15 +3894,8 @@ OrdersUI.new = function(env)
 
     local self = { refs = {} }
 
-    local function prefilledCoins(ctx)
-        local snap = ctx.state:snapshot()
-        return snap.coinsKnown and math.floor(snap.coins) or 0
-    end
-
-    local function prefilledGems(ctx)
-        local snap = ctx.state:snapshot()
-        return snap.gemsKnown and math.floor(snap.gems) or 0
-    end
+    local CARD_HEIGHT = 214
+    local CARD_GAP = 8
 
     -- Подраздел «Создать заказ» ---------------------------------------------------
     function self.buildCreate(parent, ctx)
@@ -3832,150 +3903,149 @@ OrdersUI.new = function(env)
         local scroll = widgets.scroll(parent, {
             Size = UDim2.new(1, 0, 1, 0),
         })
+        self.refs.createScroll = scroll
 
-        local card = widgets.card(scroll)
-        widgets.vlist(card, 6)
-        widgets.label(card, "НОВЫЙ ЗАКАЗ", {
-            Size = UDim2.new(1, 0, 0, 18),
-            TextColor3 = theme.muted,
-            TextSize = 11,
-            Font = theme.fontBold,
+        local card = widgets.card(scroll, {
+            Size = UDim2.new(1, 0, 0, 364),
+            Position = UDim2.new(0, 0, 0, 0),
         })
+        widgets.cardTitle(card, "НОВЫЙ ЗАКАЗ")
 
-        local body = widgets.frame(card, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 0),
-            AutomaticSize = Enum.AutomaticSize.Y,
-            LayoutOrder = 2,
-        })
-        widgets.create("UIListLayout", {
-            Padding = UDim.new(0, 8),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            Parent = body,
-        })
-
-        local function field(labelText, placeholder, hintText)
-            local holder = widgets.frame(body, {
-                BackgroundTransparency = 1,
-                Size = UDim2.new(1, 0, 0, 46),
-            })
-            widgets.label(holder, labelText, {
-                Size = UDim2.new(1, 0, 0, 14),
+        local function caption(text, x, y, width)
+            return widgets.label(card, text, {
+                Size = UDim2.new(width or 1, width and -24 or -24, 0, 12),
+                Position = UDim2.new(0, x, 0, y),
                 TextColor3 = theme.muted,
-                TextSize = 11,
+                TextSize = 10,
             })
-            local box = widgets.textBox(holder, placeholder, {
-                Size = UDim2.new(1, 0, 0, 28),
-                Position = UDim2.new(0, 0, 0, 16),
-            })
-            return box, holder
         end
 
-        local function pairFields(leftLabel, leftPlaceholder, rightLabel, rightPlaceholder)
-            local row = widgets.frame(body, {
-                BackgroundTransparency = 1,
-                Size = UDim2.new(1, 0, 0, 46),
-            })
-            local function half(x, labelText, placeholder)
-                local holder = widgets.frame(row, {
-                    BackgroundTransparency = 1,
-                    Size = UDim2.new(0.5, -4, 1, 0),
-                    Position = UDim2.new(x, 0, 0, 0),
-                })
-                widgets.label(holder, labelText, {
-                    Size = UDim2.new(1, 0, 0, 14),
-                    TextColor3 = theme.muted,
-                    TextSize = 11,
-                })
-                return widgets.textBox(holder, placeholder, {
-                    Size = UDim2.new(1, 0, 0, 28),
-                    Position = UDim2.new(0, 0, 0, 16),
-                })
-            end
-            local left = half(0, leftLabel, leftPlaceholder)
-            local right = half(0.5, rightLabel, rightPlaceholder)
-            return left, right
-        end
+        caption("Название заказа", 12, 28, 1)
+        self.refs.name = widgets.textBox(card, "например: 10k монет за час", {
+            Size = UDim2.new(1, -24, 0, 26),
+            Position = UDim2.new(0, 12, 0, 42),
+        })
 
-        self.refs.name = field("Название заказа", "например: 10k монет за час")
-        self.refs.account = field("Ник аккаунта", "ник игрока, для которого фармим")
-        self.refs.coinsBefore, self.refs.coinsGoal = pairFields(
-            "Монет было до заказа", "0",
-            "Монет нужно нафармить", "0"
-        )
-        self.refs.gemsBefore, self.refs.gemsGoal = pairFields(
-            "Гемов было до заказа", "0",
-            "Гемов нужно нафармить", "0"
-        )
+        caption("Ник аккаунта", 12, 72, 1)
+        self.refs.account = widgets.textBox(card, "ник игрока, для которого фармим", {
+            Size = UDim2.new(1, -24, 0, 26),
+            Position = UDim2.new(0, 12, 0, 86),
+        })
 
-        local previewCard = widgets.frame(body, {
-            BackgroundColor3 = theme.panelAlt,
-            Size = UDim2.new(1, 0, 0, 0),
-            AutomaticSize = Enum.AutomaticSize.Y,
-        })
-        widgets.corner(previewCard, theme.radiusSmall)
-        widgets.create("UIPadding", {
-            PaddingTop = UDim.new(0, 8),
-            PaddingBottom = UDim.new(0, 8),
-            PaddingLeft = UDim.new(0, 10),
-            PaddingRight = UDim.new(0, 10),
-            Parent = previewCard,
-        })
-        widgets.create("UIListLayout", {
-            Padding = UDim.new(0, 3),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            Parent = previewCard,
-        })
-        widgets.label(previewCard, "ПРЕДПРОСМОТР", {
-            Size = UDim2.new(1, 0, 0, 14),
+        widgets.label(card, "Монет было до заказа", {
+            Size = UDim2.new(0.5, -18, 0, 12),
+            Position = UDim2.new(0, 12, 0, 116),
             TextColor3 = theme.muted,
             TextSize = 10,
-            Font = theme.fontBold,
         })
-        self.refs.previewStart = widgets.label(previewCard, "Было: —", {
-            Size = UDim2.new(1, 0, 0, 16),
-            TextSize = 11,
+        widgets.label(card, "Монет нужно нафармить", {
+            Size = UDim2.new(0.5, -18, 0, 12),
+            Position = UDim2.new(0.5, 6, 0, 116),
+            TextColor3 = theme.muted,
+            TextSize = 10,
         })
-        self.refs.previewGoal = widgets.label(previewCard, "Нафармить: —", {
-            Size = UDim2.new(1, 0, 0, 16),
-            TextSize = 11,
+        self.refs.coinsBefore = widgets.textBox(card, "0", {
+            Size = UDim2.new(0.5, -18, 0, 26),
+            Position = UDim2.new(0, 12, 0, 130),
         })
-        self.refs.previewAfter = widgets.label(previewCard, "После фарма: —", {
-            Size = UDim2.new(1, 0, 0, 16),
-            TextSize = 11,
+        self.refs.coinsGoal = widgets.textBox(card, "0", {
+            Size = UDim2.new(0.5, -18, 0, 26),
+            Position = UDim2.new(0.5, 6, 0, 130),
+        })
+
+        widgets.label(card, "Гемов было до заказа", {
+            Size = UDim2.new(0.5, -18, 0, 12),
+            Position = UDim2.new(0, 12, 0, 160),
+            TextColor3 = theme.muted,
+            TextSize = 10,
+        })
+        widgets.label(card, "Гемов нужно нафармить", {
+            Size = UDim2.new(0.5, -18, 0, 12),
+            Position = UDim2.new(0.5, 6, 0, 160),
+            TextColor3 = theme.muted,
+            TextSize = 10,
+        })
+        self.refs.gemsBefore = widgets.textBox(card, "0", {
+            Size = UDim2.new(0.5, -18, 0, 26),
+            Position = UDim2.new(0, 12, 0, 174),
+        })
+        self.refs.gemsGoal = widgets.textBox(card, "0", {
+            Size = UDim2.new(0.5, -18, 0, 26),
+            Position = UDim2.new(0.5, 6, 0, 174),
+        })
+
+        widgets.label(card, "Уровни: было до заказа", {
+            Size = UDim2.new(0.5, -18, 0, 12),
+            Position = UDim2.new(0, 12, 0, 204),
+            TextColor3 = theme.muted,
+            TextSize = 10,
+        })
+        widgets.label(card, "Уровней нужно нафармить", {
+            Size = UDim2.new(0.5, -18, 0, 12),
+            Position = UDim2.new(0.5, 6, 0, 204),
+            TextColor3 = theme.muted,
+            TextSize = 10,
+        })
+        self.refs.levelsBefore = widgets.textBox(card, "0", {
+            Size = UDim2.new(0.5, -18, 0, 26),
+            Position = UDim2.new(0, 12, 0, 218),
+        })
+        self.refs.levelsGoal = widgets.textBox(card, "0", {
+            Size = UDim2.new(0.5, -18, 0, 26),
+            Position = UDim2.new(0.5, 6, 0, 218),
+        })
+
+        -- Предпросмотр ---------------------------------------------------------
+        local preview = widgets.frame(card, {
+            BackgroundColor3 = theme.panelAlt,
+            Size = UDim2.new(1, -24, 0, 64),
+            Position = UDim2.new(0, 12, 0, 250),
+        })
+        widgets.corner(preview, theme.radiusSmall)
+        self.refs.previewStart = widgets.label(preview, "Было: —", {
+            Size = UDim2.new(1, -16, 0, 16),
+            Position = UDim2.new(0, 8, 0, 6),
+            TextSize = 10,
+        })
+        self.refs.previewGoal = widgets.label(preview, "Нафармить: —", {
+            Size = UDim2.new(1, -16, 0, 16),
+            Position = UDim2.new(0, 8, 0, 22),
+            TextSize = 10,
+        })
+        self.refs.previewAfter = widgets.label(preview, "После фарма: —", {
+            Size = UDim2.new(1, -16, 0, 16),
+            Position = UDim2.new(0, 8, 0, 38),
+            TextSize = 10,
             TextColor3 = theme.green,
         })
-        self.refs.previewWarning = widgets.label(previewCard, "", {
-            Size = UDim2.new(1, 0, 0, 16),
-            TextSize = 10,
+        self.refs.previewWarning = widgets.label(preview, "", {
+            Size = UDim2.new(1, -16, 0, 14),
+            Position = UDim2.new(0, 8, 0, 52),
+            TextSize = 9,
             TextColor3 = theme.yellow,
-            TextWrapped = true,
         })
 
-        local actions = widgets.frame(body, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 32),
-        })
-        local fillButton = widgets.button(actions, "Подставить текущий баланс", {
+        local fillButton = widgets.button(card, "Подставить текущий баланс", {
             BackgroundColor3 = theme.panelAlt,
-            Size = UDim2.new(0.5, -4, 1, 0),
-            TextSize = 11,
+            Size = UDim2.new(0.5, -18, 0, 30),
+            Position = UDim2.new(0, 12, 0, 322),
+            TextSize = 10,
         })
-        self.refs.fillButton = fillButton
         fillButton.MouseButton1Click:Connect(function()
-            self.refs.coinsBefore.Text = tostring(prefilledCoins(ctx))
-            self.refs.gemsBefore.Text = tostring(prefilledGems(ctx))
-            local snap = ctx.state:snapshot()
+            local snap = ctx.state.snapshot()
+            self.refs.coinsBefore.Text = snap.coinsKnown and tostring(math.floor(snap.coins)) or "0"
+            self.refs.gemsBefore.Text = snap.gemsKnown and tostring(math.floor(snap.gems)) or "0"
             if self.refs.account.Text == "" and snap.accountName and snap.accountName ~= "?" then
                 self.refs.account.Text = snap.accountName
             end
             self.refreshPreview()
         end)
 
-        local createButton = widgets.button(actions, "Создать заказ", {
+        local createButton = widgets.button(card, "Создать заказ", {
             BackgroundColor3 = theme.accent,
-            Size = UDim2.new(0.5, -4, 1, 0),
-            Position = UDim2.new(0.5, 4, 0, 0),
+            Size = UDim2.new(0.5, -18, 0, 30),
+            Position = UDim2.new(0.5, 6, 0, 322),
+            TextSize = 11,
         })
         createButton.MouseButton1Click:Connect(function()
             local payload = self.readForm(ctx)
@@ -4002,14 +4072,19 @@ OrdersUI.new = function(env)
             end)
         end
 
-        local tips = widgets.label(scroll, "Подсказка: «было до заказа» — баланс на аккаунте перед фармом, «нужно нафармить» — сколько сверху надо получить. После нажатия «Принять заказ» всё заработанное автоматически идёт в счёт заказа.", {
-            Size = UDim2.new(1, 0, 0, 44),
+        local tipsCard = widgets.card(scroll, {
+            Size = UDim2.new(1, 0, 0, 66),
+            Position = UDim2.new(0, 0, 0, 372),
+        })
+        widgets.label(tipsCard, "«Было до заказа» — баланс аккаунта перед фармом, «нужно нафармить» — сколько сверху получить. После «Принять заказ» всё заработанное автоматически идёт в зачёт заказа, даже если играть матч за матчем без выхода в лобби.", {
+            Size = UDim2.new(1, -24, 0, 54),
+            Position = UDim2.new(0, 12, 0, 6),
             TextWrapped = true,
             TextSize = 10,
             TextColor3 = theme.muted,
         })
-        tips.LayoutOrder = 5
 
+        scroll.CanvasSize = UDim2.new(0, 0, 0, 446)
         self.refreshPreview()
         return scroll
     end
@@ -4025,6 +4100,8 @@ OrdersUI.new = function(env)
             gemsBefore = numOf(self.refs.gemsBefore),
             coinsGoal = numOf(self.refs.coinsGoal),
             gemsGoal = numOf(self.refs.gemsGoal),
+            levelsBefore = numOf(self.refs.levelsBefore),
+            levelsGoal = numOf(self.refs.levelsGoal),
         }
     end
 
@@ -4035,6 +4112,7 @@ OrdersUI.new = function(env)
         self.refs.name.Text = ""
         self.refs.coinsGoal.Text = ""
         self.refs.gemsGoal.Text = ""
+        self.refs.levelsGoal.Text = ""
         self.refreshPreview()
     end
 
@@ -4049,22 +4127,28 @@ OrdersUI.new = function(env)
         local gemsBefore = numOf(self.refs.gemsBefore)
         local coinsGoal = numOf(self.refs.coinsGoal)
         local gemsGoal = numOf(self.refs.gemsGoal)
+        local levelsBefore = numOf(self.refs.levelsBefore)
+        local levelsGoal = numOf(self.refs.levelsGoal)
 
-        self.refs.previewStart.Text = ("Было: %s ● / %s ◆")
-            :format(Util.shortNumber(coinsBefore), Util.shortNumber(gemsBefore))
-        self.refs.previewGoal.Text = ("Нафармить: %s ● / %s ◆")
-            :format(Util.shortNumber(coinsGoal), Util.shortNumber(gemsGoal))
-        self.refs.previewAfter.Text = ("После фарма: %s ● / %s ◆")
-            :format(Util.shortNumber(coinsBefore + coinsGoal), Util.shortNumber(gemsBefore + gemsGoal))
+        self.refs.previewStart.Text = string.format("Было: %s ● / %s ◆",
+            Util.shortNumber(coinsBefore), Util.shortNumber(gemsBefore))
+        self.refs.previewGoal.Text = string.format("Нафармить: %s ● / %s ◆",
+            Util.shortNumber(coinsGoal), Util.shortNumber(gemsGoal))
+        local suffix = ""
+        if levelsGoal > 0 then
+            suffix = string.format(" / %s ур.", Util.shortNumber(levelsBefore + levelsGoal))
+        end
+        self.refs.previewAfter.Text = string.format("После фарма: %s ● / %s ◆%s",
+            Util.shortNumber(coinsBefore + coinsGoal), Util.shortNumber(gemsBefore + gemsGoal), suffix)
 
         local warnings = {}
-        if coinsGoal <= 0 and gemsGoal <= 0 then
-            warnings[#warnings + 1] = "Укажи, сколько нафармить."
+        if coinsGoal <= 0 and gemsGoal <= 0 and levelsGoal <= 0 then
+            warnings[#warnings + 1] = "Укажи цель: монеты, гемы или уровни."
         end
         if self.ctx then
             local snap = self.ctx.state:snapshot()
             if snap.coinsKnown and coinsBefore > 0 and snap.coins > coinsBefore + 1 then
-                warnings[#warnings + 1] = "Текущий баланс больше «было» — возможно, фарм уже идёт."
+                warnings[#warnings + 1] = "Текущий баланс больше «было» — вероятно, фарм уже идёт."
             end
         end
         self.refs.previewWarning.Text = table.concat(warnings, " ")
@@ -4077,24 +4161,22 @@ OrdersUI.new = function(env)
             BackgroundTransparency = 1,
             Size = UDim2.new(1, 0, 1, 0),
         })
-        local toolbar = widgets.frame(holder, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 28),
-        })
-        local title = widgets.label(toolbar, "ЗАКАЗЫ", {
-            Size = UDim2.new(0.6, 0, 1, 0),
+
+        self.refs.count = widgets.label(holder, "ЗАКАЗЫ · 0", {
+            Size = UDim2.new(0.5, 0, 0, 26),
+            Position = UDim2.new(0, 2, 0, 0),
             TextColor3 = theme.muted,
-            TextSize = 11,
+            TextSize = 10,
             Font = theme.fontBold,
         })
-        self.refs.count = title
-        local sortButton = widgets.button(toolbar, "Удалить завершённые", {
+
+        local clearButton = widgets.button(holder, "Удалить завершённые", {
             BackgroundColor3 = theme.panelAlt,
-            Size = UDim2.new(0, 160, 1, 0),
-            Position = UDim2.new(1, -160, 0, 0),
-            TextSize = 11,
+            Size = UDim2.new(0, 150, 0, 26),
+            Position = UDim2.new(1, -150, 0, 0),
+            TextSize = 10,
         })
-        sortButton.MouseButton1Click:Connect(function()
+        clearButton.MouseButton1Click:Connect(function()
             local removed = 0
             for _, order in ipairs(ctx.orders.list()) do
                 if order.status == "done" then
@@ -4112,8 +4194,8 @@ OrdersUI.new = function(env)
         end)
 
         local scroll = widgets.scroll(holder, {
-            Size = UDim2.new(1, 0, 1, -34),
-            Position = UDim2.new(0, 0, 0, 34),
+            Size = UDim2.new(1, 0, 1, -32),
+            Position = UDim2.new(0, 0, 0, 32),
         })
         self.refs.scroll = scroll
         self.render(ctx)
@@ -4121,6 +4203,10 @@ OrdersUI.new = function(env)
     end
 
     function self.render(ctx)
+        ctx = ctx or self.ctx
+        if not ctx then
+            return
+        end
         local scroll = self.refs.scroll
         if not scroll then
             return
@@ -4130,133 +4216,127 @@ OrdersUI.new = function(env)
                 child:Destroy()
             end
         end
+
         local orders = ctx.orders.list()
         if #orders == 0 then
-            local empty = widgets.card(scroll)
-            widgets.label(empty, "Заказов пока нет. Создай первый во вкладке «Создать заказ».", {
-                Size = UDim2.new(1, 0, 0, 34),
+            local empty = widgets.card(scroll, {
+                Size = UDim2.new(1, 0, 0, 56),
+                Position = UDim2.new(0, 0, 0, 0),
+            })
+            widgets.label(empty, "Заказов пока нет.\nСоздай первый во вкладке «Создать заказ».", {
+                Size = UDim2.new(1, -24, 1, 0),
+                Position = UDim2.new(0, 12, 0, 0),
                 TextWrapped = true,
-                TextSize = 12,
+                TextSize = 11,
                 TextColor3 = theme.muted,
             })
             self.refs.count.Text = "ЗАКАЗЫ · 0"
+            scroll.CanvasSize = UDim2.new(0, 0, 0, 60)
             return
         end
 
-        local done, active, other = 0, 0, 0
+        local done, active = 0, 0
         for _, order in ipairs(orders) do
             if order.status == "done" then
                 done = done + 1
             elseif order.status == "active" then
                 active = active + 1
-            else
-                other = other + 1
             end
         end
-        self.refs.count.Text = ("ЗАКАЗЫ · %d (активных %d, готово %d)"):format(#orders, active, done)
+        self.refs.count.Text = string.format("ЗАКАЗЫ · %d (активных %d, готово %d)", #orders, active, done)
 
         for index, order in ipairs(orders) do
             self.renderCard(scroll, ctx, order, index)
         end
+        local total = #orders * (CARD_HEIGHT + CARD_GAP)
+        scroll.CanvasSize = UDim2.new(0, 0, 0, total)
     end
 
     function self.renderCard(scroll, ctx, order, index)
         local percent = ctx.orders.progress(order)
         local isDone = order.status == "done"
         local card = widgets.card(scroll, {
-            BackgroundColor3 = isDone and Color3.fromRGB(24, 48, 32) or theme.card,
+            BackgroundColor3 = isDone and Color3.fromRGB(22, 52, 34) or theme.card,
+            Size = UDim2.new(1, 0, 0, CARD_HEIGHT),
+            Position = UDim2.new(0, 0, 0, (index - 1) * (CARD_HEIGHT + CARD_GAP)),
         })
-        card.LayoutOrder = index
-        widgets.vlist(card, 6)
 
-        local head = widgets.frame(card, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 22),
-            LayoutOrder = -2,
-        })
-        widgets.label(head, Util.truncate(order.name, 30), {
-            Size = UDim2.new(0.62, 0, 1, 0),
+        -- Шапка
+        widgets.label(card, Util.truncate(order.name, 26), {
+            Size = UDim2.new(1, -110, 0, 18),
+            Position = UDim2.new(0, 12, 0, 8),
             Font = theme.fontBold,
             TextSize = 13,
         })
-        local statusChip = widgets.chip(head, self.statusText(order), self.statusColor(order))
-        statusChip.Position = UDim2.new(1, -92, 0, 1)
-        statusChip.Size = UDim2.new(0, 90, 0, 20)
+        local statusChip = widgets.chip(card, self.statusText(order), self.statusColor(order))
+        statusChip.Size = UDim2.new(0, 92, 0, 18)
+        statusChip.Position = UDim2.new(1, -104, 0, 8)
         statusChip.TextXAlignment = Enum.TextXAlignment.Center
 
-        local accountText = order.account ~= "" and ("аккаунт: " .. order.account) or "аккаунт не указан"
-        widgets.label(card, accountText, {
-            Size = UDim2.new(1, 0, 0, 16),
-            LayoutOrder = -1,
-            TextSize = 11,
+        widgets.label(card, order.account ~= "" and ("аккаунт: " .. order.account) or "аккаунт не указан", {
+            Size = UDim2.new(1, -24, 0, 14),
+            Position = UDim2.new(0, 12, 0, 28),
+            TextSize = 10,
             TextColor3 = theme.muted,
         })
 
-        local details = widgets.frame(card, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 0),
-            AutomaticSize = Enum.AutomaticSize.Y,
-            LayoutOrder = 1,
-        })
-        widgets.create("UIListLayout", {
-            Padding = UDim.new(0, 2),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            Parent = details,
-        })
-        local startValue = widgets.statRow(details, "Было до заказа")
-        startValue.setValue(("%s ● / %s ◆"):format(Util.shortNumber(order.coinsBefore), Util.shortNumber(order.gemsBefore)))
-        local goalValue = widgets.statRow(details, "Нужно нафармить")
-        goalValue.setValue(("%s ● / %s ◆"):format(Util.shortNumber(order.coinsGoal), Util.shortNumber(order.gemsGoal)))
-        local earnedValue = widgets.statRow(details, "Нафармлено")
-        earnedValue.setValue(
-            ("%s ● / %s ◆"):format(Util.shortNumber(order.coinsEarned), Util.shortNumber(order.gemsEarned)),
-            isDone and theme.green or theme.text
-        )
-        local targetValue = widgets.statRow(details, "Должно быть после фарма")
-        targetValue.setValue(("%s ● / %s ◆"):format(Util.shortNumber(order.coinsAfter), Util.shortNumber(order.gemsAfter)))
-        local remaining = ctx.orders.remaining(order)
-        if not isDone then
-            local leftValue = widgets.statRow(details, "Осталось")
-            leftValue.setValue(("%s ● / %s ◆"):format(Util.shortNumber(remaining.coins), Util.shortNumber(remaining.gems)), theme.yellow)
+        local rows = {
+            { key = "start", title = "Было до заказа", y = 46 },
+            { key = "goal", title = "Нужно нафармить", y = 64 },
+            { key = "earned", title = "Нафармлено", y = 82 },
+            { key = "after", title = "Должно быть после фарма", y = 100 },
+            { key = "left", title = "Осталось", y = 118 },
+        }
+        local rowRefs = {}
+        for _, row in ipairs(rows) do
+            rowRefs[row.key] = widgets.statRow(card, row.title, {
+                Position = UDim2.new(0, 12, 0, row.y),
+                Size = UDim2.new(1, -24, 0, 16),
+            })
         end
+        local function withLevels(coins, gems, levels)
+            if (levels or 0) > 0 then
+                return string.format("%s ● / %s ◆ / %s ур.",
+                    Util.shortNumber(coins), Util.shortNumber(gems), Util.shortNumber(levels))
+            end
+            return string.format("%s ● / %s ◆", Util.shortNumber(coins), Util.shortNumber(gems))
+        end
+        rowRefs.start.setValue(withLevels(order.coinsBefore, order.gemsBefore, order.levelsBefore))
+        rowRefs.goal.setValue(withLevels(order.coinsGoal, order.gemsGoal, order.levelsGoal))
+        rowRefs.earned.setValue(withLevels(order.coinsEarned, order.gemsEarned, order.levelsEarned),
+            isDone and theme.green or theme.text)
+        rowRefs.after.setValue(withLevels(order.coinsAfter, order.gemsAfter, order.levelsAfter))
+        local remaining = ctx.orders.remaining(order)
+        rowRefs.left.setValue(withLevels(remaining.coins, remaining.gems, remaining.levels), theme.yellow)
+        rowRefs.left.Visible = not isDone
 
-        local progressHolder = widgets.frame(card, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 20),
-            LayoutOrder = 2,
-        })
-
-        local percentLabel = widgets.label(progressHolder, string.format("%.0f%%", percent), {
-            Size = UDim2.new(0, 44, 1, 0),
-            Position = UDim2.new(1, -44, 0, 0),
+        -- Прогресс
+        local percentLabel = widgets.label(card, isDone and "выполнено" or string.format("%.0f%%", percent), {
+            Size = UDim2.new(0, 90, 0, 14),
+            Position = UDim2.new(1, -102, 0, 140),
             TextXAlignment = Enum.TextXAlignment.Right,
-            TextSize = 11,
+            TextSize = 10,
             TextColor3 = isDone and theme.green or theme.text,
             Font = theme.fontBold,
         })
-        progressHolder.Visible = true
-        local bar = widgets.progress(progressHolder, percent, isDone and theme.green or theme.accent)
-        bar.Size = UDim2.new(1, -52, 0, 8)
-        bar.Position = UDim2.new(0, 0, 0, 9)
+        percentLabel.AutoButtonColor = nil
+        local bar = widgets.progress(card, percent, isDone and theme.green or theme.accent)
+        bar.Size = UDim2.new(1, -114, 0, 8)
+        bar.Position = UDim2.new(0, 12, 0, 157)
 
-        -- Кнопки -------------------------------------------------------------------
+        -- Кнопки
         local buttons = widgets.frame(card, {
             BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 30),
-            LayoutOrder = 3,
-        })
-        widgets.create("UIListLayout", {
-            Padding = UDim.new(0, 6),
-            FillDirection = Enum.FillDirection.Horizontal,
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            Parent = buttons,
+            Size = UDim2.new(1, -24, 0, 28),
+            Position = UDim2.new(0, 12, 0, 176),
         })
 
-        local function addButton(text, color, width, onClick)
+        local function addButton(text, color, x, width, onClick)
             local button = widgets.button(buttons, text, {
                 BackgroundColor3 = color,
-                Size = UDim2.new(width, -6, 1, 0),
-                TextSize = 11,
+                Size = UDim2.new(width, 0, 1, 0),
+                Position = UDim2.new(x, 0, 0, 0),
+                TextSize = 10,
             })
             button.MouseButton1Click:Connect(function()
                 onClick()
@@ -4267,12 +4347,12 @@ OrdersUI.new = function(env)
         end
 
         if isDone then
-            addButton("Удалить заказ", theme.panelAlt, 1, function()
+            addButton("Удалить заказ", theme.panelAlt, 0, 1, function()
                 ctx.orders.remove(order.id)
                 ctx.notify("Заказ удалён", "info")
             end)
         elseif order.status == "active" then
-            addButton("Отменить выполнение", Color3.fromRGB(120, 50, 50), 1, function()
+            addButton("Отменить выполнение", Color3.fromRGB(110, 46, 52), 0, 1, function()
                 local ok, err = ctx.orders.cancel(order.id)
                 if ok then
                     ctx.notify("Выполнение отменено — новые монеты в заказ не идут", "warn")
@@ -4281,16 +4361,15 @@ OrdersUI.new = function(env)
                 end
             end)
         else
-            local acceptButton = addButton("Принять заказ", theme.accent, 0.5, function()
+            addButton("Принять заказ", theme.accent, 0, 0.5, function()
                 local ok, err = ctx.orders.accept(order.id)
                 if ok then
-                    ctx.notify("Заказ принят — заработок идёт в счёт", "success")
+                    ctx.notify("Заказ принят — заработок идёт в зачёт", "success")
                 else
                     ctx.notify(tostring(err), "error")
                 end
             end)
-            acceptButton.Size = UDim2.new(0.5, -6, 1, 0)
-            addButton("Удалить заказ", theme.panelAlt, 0.5, function()
+            addButton("Удалить заказ", theme.panelAlt, 0.5, 0.5, function()
                 ctx.orders.remove(order.id)
             end)
         end
@@ -4309,17 +4388,11 @@ OrdersUI.new = function(env)
 
     function self.statusColor(order)
         if order.status == "done" then
-            return theme.greenDark
+            return Color3.fromRGB(26, 92, 48)
         elseif order.status == "active" then
-            return theme.accent
+            return theme.accentDark
         end
         return theme.panelAlt
-    end
-
-    function self.update(state, tracker, ctx)
-        if ctx then
-            self.ctx = ctx
-        end
     end
 
     return self
@@ -4330,78 +4403,77 @@ end
 
 MODULE_DEFS['ui.settings_ui'] = function(require)
 -- Раздел «Настройки»: источники валюты под конкретную игру, горячая клавиша,
--- прозрачность, прочее. Всё сохраняется в конфиг.
+-- поведение окна, диагностика. Всё сохраняется в конфиг.
 local SettingsUI = {}
 
 SettingsUI.new = function(env)
     env = env or {}
     local theme = env.theme
     local widgets = env.widgets
+    local Util = env.util
 
     local self = { refs = {} }
-
-    local function inputRow(parent, labelText, value, onCommit, hintText)
-        local holder = widgets.frame(parent, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 46),
-        })
-        widgets.label(holder, labelText, {
-            Size = UDim2.new(1, 0, 0, 14),
-            TextColor3 = theme.muted,
-            TextSize = 11,
-        })
-        local box = widgets.textBox(holder, "", {
-            Size = UDim2.new(1, 0, 0, 28),
-            Position = UDim2.new(0, 0, 0, 16),
-            Text = tostring(value or ""),
-        })
-        box.FocusLost:Connect(function()
-            onCommit(box.Text)
-        end)
-        if hintText then
-            box.PlaceholderText = hintText
-        end
-        return box
-    end
 
     function self.build(parent, ctx)
         self.ctx = ctx
         local scroll = widgets.scroll(parent, {
             Size = UDim2.new(1, 0, 1, 0),
         })
+        self.refs.scroll = scroll
 
-        -- Внешний вид ---------------------------------------------------------
-        local look = widgets.card(scroll)
-        widgets.vlist(look, 6)
-        look.LayoutOrder = 1
-        widgets.label(look, "ИНТЕРФЕЙС", {
-            LayoutOrder = 1,
-            Size = UDim2.new(1, 0, 0, 18),
-            TextColor3 = theme.muted,
-            TextSize = 11,
-            Font = theme.fontBold,
+        local function toggle(labelText, initial, onChange, y)
+            local row = widgets.toggle(scroll, labelText, initial, onChange)
+            row.Position = UDim2.new(0, 12, 0, y)
+            row.Size = UDim2.new(1, -24, 0, 34)
+            return row
+        end
+
+        local function cardTitle(text, y)
+            return widgets.label(scroll, text, {
+                Size = UDim2.new(1, -24, 0, 14),
+                Position = UDim2.new(0, 12, 0, y),
+                TextColor3 = theme.accent,
+                TextSize = 10,
+                Font = theme.fontBold,
+            })
+        end
+
+        -- ИНТЕРФЕЙС ------------------------------------------------------------
+        local lookCard = widgets.card(scroll, {
+            Size = UDim2.new(1, 0, 0, 168),
+            Position = UDim2.new(0, 0, 0, 0),
         })
-        local lookBody = widgets.frame(look, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 0),
-            AutomaticSize = Enum.AutomaticSize.Y,
-            LayoutOrder = 2,
-        })
-        widgets.create("UIListLayout", {
-            Padding = UDim.new(0, 6),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            Parent = lookBody,
-        })
-        self.refs.showHud = widgets.toggle(lookBody, "Показывать мини-меню на экране", true, function(value)
-            ctx.setHudVisible(value)
-        end)
-        self.refs.notifications = widgets.toggle(lookBody, "Уведомления", ctx.config.ui.notifications, function(value)
+        cardTitle("ИНТЕРФЕЙС", 8)
+        self.refs.showHud = widgets.toggle(lookCard, "Показывать мини-меню на экране",
+            ctx.config.ui.showHud ~= false, function(value)
+                ctx.config.ui.showHud = value
+                ctx.saveConfig()
+                ctx.setHudVisible(value)
+            end)
+        self.refs.showHud.Position = UDim2.new(0, 12, 0, 26)
+        self.refs.showHud.Size = UDim2.new(1, -24, 0, 34)
+
+        self.refs.notifications = widgets.toggle(lookCard, "Уведомления", ctx.config.ui.notifications, function(value)
             ctx.config.ui.notifications = value
-            ctx.notify.setEnabled(value)
             ctx.saveConfig()
+            ctx.notifySetEnabled(value)
         end)
-        inputRow(lookBody, "Горячая клавиша окна", ctx.config.ui.toggleKey, function(text)
-            local key = text:gsub("%s", "")
+        self.refs.notifications.Position = UDim2.new(0, 12, 0, 64)
+        self.refs.notifications.Size = UDim2.new(1, -24, 0, 34)
+
+        widgets.label(lookCard, "Горячая клавиша окна", {
+            Size = UDim2.new(1, -24, 0, 12),
+            Position = UDim2.new(0, 12, 0, 106),
+            TextColor3 = theme.muted,
+            TextSize = 10,
+        })
+        self.refs.hotkey = widgets.textBox(lookCard, "RightShift", {
+            Size = UDim2.new(0.5, -18, 0, 26),
+            Position = UDim2.new(0, 12, 0, 120),
+            Text = ctx.config.ui.toggleKey,
+        })
+        self.refs.hotkey.FocusLost:Connect(function()
+            local key = self.refs.hotkey.Text:gsub("%s", "")
             if key == "" then
                 return
             end
@@ -4409,82 +4481,51 @@ SettingsUI.new = function(env)
             ctx.saveConfig()
             ctx.applyHotkey()
             ctx.notify("Клавиша: " .. key, "info")
-        end, "RightShift")
-
-        -- Валюта ---------------------------------------------------------------
-        local currency = widgets.card(scroll)
-        widgets.vlist(currency, 6)
-        currency.LayoutOrder = 2
-        widgets.label(currency, "ВАЛЮТА (ВАЖНО ДЛЯ ТВОЕЙ ИГРЫ)", {
-            LayoutOrder = 1,
-            Size = UDim2.new(1, 0, 0, 18),
-            TextColor3 = theme.yellow,
-            TextSize = 11,
-            Font = theme.fontBold,
-        })
-        local currencyBody = widgets.frame(currency, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 0),
-            AutomaticSize = Enum.AutomaticSize.Y,
-            LayoutOrder = 2,
-        })
-        widgets.create("UIListLayout", {
-            Padding = UDim.new(0, 6),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            Parent = currencyBody,
-        })
-        widgets.label(currencyBody, "Хаб не угадывает внутренние имена игры. Впиши путь к балансу (например «leaderstats/Coins» или имя RemoteEvent «GetCoins»). Пока пути не заданы, работает только распознавание чисел на HUD.", {
-            Size = UDim2.new(1, 0, 0, 44),
-            TextWrapped = true,
+        end)
+        local hideNow = widgets.button(lookCard, "Свернуть в кнопку", {
+            BackgroundColor3 = theme.panelAlt,
+            Size = UDim2.new(0.5, -18, 0, 26),
+            Position = UDim2.new(0.5, 6, 0, 120),
             TextSize = 10,
-            TextColor3 = theme.muted,
         })
-        self.refs.remoteCoins = inputRow(currencyBody, "RemoteEvent/RemoteFunction для монет", ctx.config.currency.remotes.coins, function(text)
-            ctx.config.currency.remotes.coins = text
-            ctx.saveConfig()
-            ctx.notify("Источник монет: " .. text, "info")
-        end, "GetCoins")
-        self.refs.remoteGems = inputRow(currencyBody, "RemoteEvent/RemoteFunction для гемов", ctx.config.currency.remotes.gems, function(text)
-            ctx.config.currency.remotes.gems = text
-            ctx.saveConfig()
-            ctx.notify("Источник гемов: " .. text, "info")
-        end, "GetGems")
-        self.refs.remoteTickets = inputRow(currencyBody, "RemoteEvent/RemoteFunction для тикетов", ctx.config.currency.remotes.tickets, function(text)
-            ctx.config.currency.remotes.tickets = text
-            ctx.saveConfig()
-        end, "GetTickets")
-        self.refs.leaderCoins = inputRow(currencyBody, "Путь к монетам у игрока", ctx.config.currency.leaderstats.coins, function(text)
-            ctx.config.currency.leaderstats.coins = text
-            ctx.saveConfig()
-        end, "leaderstats/Coins")
-        self.refs.leaderGems = inputRow(currencyBody, "Путь к гемам у игрока", ctx.config.currency.leaderstats.gems, function(text)
-            ctx.config.currency.leaderstats.gems = text
-            ctx.saveConfig()
-        end, "leaderstats/Gems")
-        self.refs.uiCoins = inputRow(currencyBody, "Слово для поиска монет на HUD", ctx.config.currency.ui.coins, function(text)
-            ctx.config.currency.ui.coins = text
-            ctx.saveConfig()
-        end, "coins")
-        self.refs.uiGems = inputRow(currencyBody, "Слово для поиска гемов на HUD", ctx.config.currency.ui.gems, function(text)
-            ctx.config.currency.ui.gems = text
-            ctx.saveConfig()
-        end, "gems")
-        self.refs.uiTickets = inputRow(currencyBody, "Слово для поиска тикетов на HUD", ctx.config.currency.ui.tickets, function(text)
-            ctx.config.currency.ui.tickets = text
-            ctx.saveConfig()
-        end, "tickets")
+        hideNow.MouseButton1Click:Connect(function()
+            if ctx.minimizeWindow then
+                ctx.minimizeWindow()
+            end
+        end)
 
-        local scanButton = widgets.button(currencyBody, "Найти баланс автоматически (диагностика)", {
-            BackgroundColor3 = theme.greenDark,
-            Size = UDim2.new(1, 0, 0, 28),
-            TextSize = 11,
+        -- ВАЛЮТА --------------------------------------------------------------
+        local currencyCard = widgets.card(scroll, {
+            Size = UDim2.new(1, 0, 0, 440),
+            Position = UDim2.new(0, 0, 0, 178),
+        })
+        cardTitle("ВАЛЮТА", 8)
+        widgets.label(currencyCard, "Хаб не угадывает внутренние имена игры: пути берутся отсюда. Нажми «Найти баланс автоматически» — диагностика покажет найденные числа и ремуты.", {
+            Size = UDim2.new(1, -24, 0, 26),
+            Position = UDim2.new(0, 12, 0, 24),
+            TextWrapped = true,
+            TextColor3 = theme.muted,
+            TextSize = 9,
+        })
+
+        local scanButton = widgets.button(currencyCard, "Найти баланс автоматически", {
+            BackgroundColor3 = Color3.fromRGB(28, 88, 52),
+            Size = UDim2.new(1, -24, 0, 26),
+            Position = UDim2.new(0, 12, 0, 54),
+            TextSize = 10,
         })
         scanButton.MouseButton1Click:Connect(function()
-            local scan = ctx.api.scan()
+            local ok, scan = pcall(function()
+                return ctx.api.scan()
+            end)
+            if not ok or not scan then
+                ctx.notify("Диагностика не удалась", "error")
+                return
+            end
             local lines = {}
             for index, item in ipairs(scan.numbers) do
                 if index <= 8 then
-                    lines[#lines + 1] = string.format("%s = %s", item.path, ctx.util.shortNumber(item.value))
+                    lines[#lines + 1] = string.format("%s = %s", item.path, Util.shortNumber(item.value))
                 end
             end
             for index, item in ipairs(scan.remotes) do
@@ -4504,98 +4545,166 @@ SettingsUI.new = function(env)
             self.showScan(ctx, scan, lines)
         end)
 
-        local currencyButtons = widgets.frame(currencyBody, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 30),
+        local function fieldOnCard(caption, x, y, width, placeholder, value, onCommit)
+            widgets.label(currencyCard, caption, {
+                Size = UDim2.new(width, -24, 0, 12),
+                Position = UDim2.new(0, x, 0, y),
+                TextColor3 = theme.muted,
+                TextSize = 9,
+            })
+            local field = widgets.textBox(currencyCard, placeholder, {
+                Size = UDim2.new(width, -20, 0, 24),
+                Position = UDim2.new(0, x, 0, y + 13),
+                Text = value or "",
+            })
+            field.FocusLost:Connect(function()
+                onCommit(field.Text)
+            end)
+            return field
+        end
+
+        local c = ctx.config.currency
+        widgets.label(currencyCard, "РЕМУТЫ / ФУНКЦИИ", {
+            Size = UDim2.new(0.5, -20, 0, 12),
+            Position = UDim2.new(0, 12, 0, 88),
+            TextColor3 = theme.accent,
+            TextSize = 9,
+            Font = theme.fontBold,
         })
-        local testButton = widgets.button(currencyButtons, "Проверить источники", {
+        widgets.label(currencyCard, "ПАПКИ ИГРОКА / HUD", {
+            Size = UDim2.new(0.5, -20, 0, 12),
+            Position = UDim2.new(0.5, 10, 0, 88),
+            TextColor3 = theme.accent,
+            TextSize = 9,
+            Font = theme.fontBold,
+        })
+        fieldOnCard("Монеты", 12, 102, 0.5, "GetCoins", c.remotes.coins, function(text)
+            c.remotes.coins = text
+            ctx.saveConfig()
+            ctx.refreshNow()
+        end)
+        fieldOnCard("Гемы", 12, 142, 0.5, "GetGems", c.remotes.gems, function(text)
+            c.remotes.gems = text
+            ctx.saveConfig()
+            ctx.refreshNow()
+        end)
+        fieldOnCard("Тикеты", 12, 182, 0.5, "GetTickets", c.remotes.tickets, function(text)
+            c.remotes.tickets = text
+            ctx.saveConfig()
+            ctx.refreshNow()
+        end)
+        fieldOnCard("Монеты (папка)", 12, 222, 0.5, "leaderstats/Coins", c.leaderstats.coins, function(text)
+            c.leaderstats.coins = text
+            ctx.saveConfig()
+            ctx.refreshNow()
+        end)
+        fieldOnCard("Гемы (папка)", 12, 262, 0.5, "leaderstats/Gems", c.leaderstats.gems, function(text)
+            c.leaderstats.gems = text
+            ctx.saveConfig()
+            ctx.refreshNow()
+        end)
+        fieldOnCard("Тикеты (папка)", 12, 302, 0.5, "leaderstats/Tickets", c.leaderstats.tickets, function(text)
+            c.leaderstats.tickets = text
+            ctx.saveConfig()
+            ctx.refreshNow()
+        end)
+        fieldOnCard("Слово на HUD: монеты", 0.5, 102, 0.5, "coins", c.ui.coins, function(text)
+            c.ui.coins = text
+            ctx.saveConfig()
+            ctx.refreshNow()
+        end)
+        fieldOnCard("Слово на HUD: гемы", 0.5, 142, 0.5, "gems", c.ui.gems, function(text)
+            c.ui.gems = text
+            ctx.saveConfig()
+            ctx.refreshNow()
+        end)
+        fieldOnCard("Слово на HUD: тикеты", 0.5, 182, 0.5, "tickets", c.ui.tickets, function(text)
+            c.ui.tickets = text
+            ctx.saveConfig()
+            ctx.refreshNow()
+        end)
+
+        local testButton = widgets.button(currencyCard, "Проверить источники", {
             BackgroundColor3 = theme.accent,
-            Size = UDim2.new(0.5, -4, 1, 0),
-            TextSize = 11,
+            Size = UDim2.new(0.5, -18, 0, 28),
+            Position = UDim2.new(0, 12, 0, 330),
+            TextSize = 10,
         })
         testButton.MouseButton1Click:Connect(function()
             local coins, gems, source, _, tickets = ctx.api.readBalance()
             if coins == nil and gems == nil and tickets == nil then
-                ctx.notify("Баланс не найден. Проверь пути/ремуты.", "error")
+                ctx.notify("Баланс не найден. Проверь пути и ремуты.", "error")
             else
-                ctx.notify(string.format("Источник %s: %s ● / %s ◆ / %s ▲", tostring(source),
-                    ctx.util.shortNumber(coins or 0), ctx.util.shortNumber(gems or 0),
-                    ctx.util.shortNumber(tickets or 0)), "success")
+                ctx.notify(string.format("%s: %s ● / %s ◆ / %s ▲", tostring(source),
+                    Util.shortNumber(coins or 0), Util.shortNumber(gems or 0),
+                    Util.shortNumber(tickets or 0)), "success")
             end
         end)
-        local reloadButton = widgets.button(currencyButtons, "Сохранить в файл", {
+        local saveButton = widgets.button(currencyCard, "Сохранить конфиг", {
             BackgroundColor3 = theme.panelAlt,
-            Size = UDim2.new(0.5, -4, 1, 0),
-            Position = UDim2.new(0.5, 4, 0, 0),
-            TextSize = 11,
+            Size = UDim2.new(0.5, -18, 0, 28),
+            Position = UDim2.new(0.5, 6, 0, 330),
+            TextSize = 10,
         })
-        reloadButton.MouseButton1Click:Connect(function()
+        saveButton.MouseButton1Click:Connect(function()
             ctx.saveConfig(true)
             ctx.notify("Конфиг сохранён", "success")
         end)
+        widgets.label(currencyCard, "Если ремут возвращает таблицу, хаб возьмёт из неё поле coins/gems/tickets. Пока путь не указан, работает распознавание чисел на HUD игры.", {
+            Size = UDim2.new(1, -24, 0, 26),
+            Position = UDim2.new(0, 12, 0, 366),
+            TextWrapped = true,
+            TextColor3 = theme.muted,
+            TextSize = 9,
+        })
 
-        -- Место / телепорт -----------------------------------------------------
-        local place = widgets.card(scroll)
-        widgets.vlist(place, 6)
-        place.LayoutOrder = 3
-        widgets.label(place, "АВТО-ЗАГРУЗКА ХАБА", {
-            LayoutOrder = 1,
-            Size = UDim2.new(1, 0, 0, 18),
-            TextColor3 = theme.muted,
-            TextSize = 11,
-            Font = theme.fontBold,
+        -- АВТО-ЗАГРУЗКА -------------------------------------------------------
+        local placeCard = widgets.card(scroll, {
+            Size = UDim2.new(1, 0, 0, 258),
+            Position = UDim2.new(0, 0, 0, 628),
         })
-        local placeBody = widgets.frame(place, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 0),
-            AutomaticSize = Enum.AutomaticSize.Y,
-            LayoutOrder = 2,
-        })
-        widgets.create("UIListLayout", {
-            Padding = UDim.new(0, 6),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            Parent = placeBody,
-        })
-        self.refs.autoReload = widgets.toggle(placeBody, "Поднимать хаб после телепорта автоматически", ctx.config.places.autoReload ~= false, function(value)
-            ctx.config.places.autoReload = value
-            ctx.saveConfig()
-            if value then
-                local ok, reason = ctx.teleport.registerQueueOnTeleport()
-                if not ok then
-                    ctx.notify("queue_on_teleport: " .. tostring(reason), "warn")
+        cardTitle("АВТО-ЗАГРУЗКА И МЕСТО", 8)
+        local autoReload = widgets.toggle(placeCard, "Поднимать хаб после телепорта",
+            ctx.config.places.autoReload ~= false, function(value)
+                ctx.config.places.autoReload = value
+                ctx.saveConfig()
+                if value then
+                    local ok, reason = ctx.teleport.registerQueueOnTeleport()
+                    if not ok then
+                        ctx.notify("queue_on_teleport: " .. tostring(reason), "warn")
+                    end
                 end
-            end
-        end)
-        self.refs.queueOnTeleport = widgets.toggle(placeBody, "queue_on_teleport (если поддерживается)", true, function(value)
-            if value then
-                local ok, reason = ctx.teleport.registerQueueOnTeleport()
-                if not ok then
-                    ctx.notify("Не вышло: " .. tostring(reason), "error")
-                end
-            end
-        end)
-        self.refs.autoPlay = widgets.toggle(placeBody, "Авто-вход в матч из лобби", ctx.config.places.autoPlay, function(value)
-            ctx.config.places.autoPlay = value
-            ctx.config.autoplay.enabled = value
-            ctx.saveConfig()
-        end)
-        local modes = { { id = "auto", label = "авто" }, { id = "game", label = "всегда матч" }, { id = "lobby", label = "всегда лобби" } }
-        local modeRow = widgets.frame(placeBody, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 46),
-        })
-        widgets.label(modeRow, "Определение места", {
-            Size = UDim2.new(1, 0, 0, 14),
+            end)
+        autoReload.Position = UDim2.new(0, 12, 0, 26)
+        autoReload.Size = UDim2.new(1, -24, 0, 34)
+
+        local autoPlay = widgets.toggle(placeCard, "Авто-вход в матч из лобби",
+            ctx.config.places.autoPlay, function(value)
+                ctx.config.places.autoPlay = value
+                ctx.config.autoplay.enabled = value
+                ctx.saveConfig()
+            end)
+        autoPlay.Position = UDim2.new(0, 12, 0, 64)
+        autoPlay.Size = UDim2.new(1, -24, 0, 34)
+
+        widgets.label(placeCard, "Определение места", {
+            Size = UDim2.new(1, -24, 0, 12),
+            Position = UDim2.new(0, 12, 0, 104),
             TextColor3 = theme.muted,
-            TextSize = 11,
+            TextSize = 9,
         })
+        local modes = {
+            { id = "auto", label = "авто" },
+            { id = "game", label = "всегда матч" },
+            { id = "lobby", label = "всегда лобби" },
+        }
         local modeButtons = {}
         for index, mode in ipairs(modes) do
-            local button = widgets.button(modeRow, mode.label, {
+            local button = widgets.button(placeCard, mode.label, {
                 BackgroundColor3 = (ctx.config.places.forceMode == mode.id) and theme.accent or theme.panelAlt,
-                Size = UDim2.new(1 / 3, -4, 0, 26),
-                Position = UDim2.new((index - 1) / 3, 0, 0, 18),
-                TextSize = 10,
+                Size = UDim2.new(1 / 3, -10, 0, 24),
+                Position = UDim2.new((index - 1) / 3, 12, 0, 118),
+                TextSize = 9,
             })
             button.MouseButton1Click:Connect(function()
                 ctx.config.places.forceMode = mode.id
@@ -4609,9 +4718,21 @@ SettingsUI.new = function(env)
             end)
             modeButtons[mode.id] = button
         end
-        self.refs.playButtons = inputRow(placeBody, "Имена кнопок «играть» (через запятую)", table.concat(ctx.config.places.playButtonNames, ","), function(text)
+
+        widgets.label(placeCard, "Имена кнопок «играть» (через запятую)", {
+            Size = UDim2.new(1, -24, 0, 12),
+            Position = UDim2.new(0, 12, 0, 150),
+            TextColor3 = theme.muted,
+            TextSize = 9,
+        })
+        local playButtons = widgets.textBox(placeCard, "Play,Solo,Start", {
+            Size = UDim2.new(1, -24, 0, 24),
+            Position = UDim2.new(0, 12, 0, 163),
+            Text = table.concat(ctx.config.places.playButtonNames or {}, ","),
+        })
+        playButtons.FocusLost:Connect(function()
             local names = {}
-            for piece in tostring(text):gmatch("[^,]+") do
+            for piece in tostring(playButtons.Text):gmatch("[^,]+") do
                 local name = piece:gsub("^%s+", ""):gsub("%s+$", "")
                 if name ~= "" then
                     names[#names + 1] = name
@@ -4621,78 +4742,70 @@ SettingsUI.new = function(env)
                 ctx.config.places.playButtonNames = names
                 ctx.saveConfig()
             end
-        end, "Play,Solo")
-
-        -- Данные ---------------------------------------------------------------
-        local data = widgets.card(scroll)
-        widgets.vlist(data, 6)
-        data.LayoutOrder = 4
-        widgets.label(data, "ДАННЫЕ", {
-            LayoutOrder = 1,
-            Size = UDim2.new(1, 0, 0, 18),
-            TextColor3 = theme.muted,
-            TextSize = 11,
-            Font = theme.fontBold,
-        })
-        local dataBody = widgets.frame(data, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 0),
-            AutomaticSize = Enum.AutomaticSize.Y,
-            LayoutOrder = 2,
-        })
-        widgets.create("UIListLayout", {
-            Padding = UDim.new(0, 6),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            Parent = dataBody,
-        })
-        self.refs.accountRow = widgets.label(dataBody, "аккаунт: —", {
-            Size = UDim2.new(1, 0, 0, 16),
-            TextSize = 11,
-            TextColor3 = theme.muted,
-        })
-        self.refs.storageRow = widgets.label(dataBody, "файл: —", {
-            Size = UDim2.new(1, 0, 0, 16),
-            TextSize = 11,
-            TextColor3 = theme.muted,
+        end)
+        widgets.label(placeCard, "Если хаб не поднимается сам — экзекьютор не поддерживает queue_on_teleport: запусти скрипт заново после перехода в матч.", {
+            Size = UDim2.new(1, -24, 0, 26),
+            Position = UDim2.new(0, 12, 0, 194),
             TextWrapped = true,
+            TextColor3 = theme.muted,
+            TextSize = 9,
         })
-        local storageButtons = widgets.frame(dataBody, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 30),
+
+        -- ДАННЫЕ --------------------------------------------------------------
+        local dataCard = widgets.card(scroll, {
+            Size = UDim2.new(1, 0, 0, 132),
+            Position = UDim2.new(0, 0, 0, 896),
         })
-        local saveOrders = widgets.button(storageButtons, "Сохранить заказы", {
+        cardTitle("ДАННЫЕ", 8)
+        self.refs.accountRow = widgets.label(dataCard, "аккаунт: —", {
+            Size = UDim2.new(1, -24, 0, 14),
+            Position = UDim2.new(0, 12, 0, 26),
+            TextSize = 10,
+            TextColor3 = theme.muted,
+        })
+        self.refs.storageRow = widgets.label(dataCard, "файл: —", {
+            Size = UDim2.new(1, -24, 0, 14),
+            Position = UDim2.new(0, 12, 0, 42),
+            TextSize = 10,
+            TextColor3 = theme.muted,
+        })
+        local saveOrders = widgets.button(dataCard, "Сохранить заказы", {
             BackgroundColor3 = theme.accent,
-            Size = UDim2.new(0.5, -4, 1, 0),
-            TextSize = 11,
+            Size = UDim2.new(0.5, -18, 0, 26),
+            Position = UDim2.new(0, 12, 0, 60),
+            TextSize = 10,
         })
         saveOrders.MouseButton1Click:Connect(function()
             ctx.persistOrders()
             ctx.notify("Заказы сохранены", "success")
         end)
-        local resetStats = widgets.button(storageButtons, "Сбросить статистику", {
+        local resetStats = widgets.button(dataCard, "Сбросить статистику", {
             BackgroundColor3 = theme.panelAlt,
-            Size = UDim2.new(0.5, -4, 1, 0),
-            Position = UDim2.new(0.5, 4, 0, 0),
-            TextSize = 11,
+            Size = UDim2.new(0.5, -18, 0, 26),
+            Position = UDim2.new(0.5, 6, 0, 60),
+            TextSize = 10,
         })
         resetStats.MouseButton1Click:Connect(function()
             ctx.tracker.resetAll()
             ctx.notify("Статистика сброшена", "info")
             ctx.refreshAll()
         end)
-        widgets.label(dataBody, "Заказы хранятся по аккаунту (по UserId) в файле экзекьютора и переживают перезапуск Roblox и смену аккаунта. Если в файл писать нельзя — заказы живут до закрытия клиента.", {
-            Size = UDim2.new(1, 0, 0, 44),
+        widgets.label(dataCard, "Заказы хранятся по аккаунту (UserId) и переживают перезапуск Roblox и смену аккаунта.", {
+            Size = UDim2.new(1, -24, 0, 24),
+            Position = UDim2.new(0, 12, 0, 94),
             TextWrapped = true,
-            TextSize = 10,
             TextColor3 = theme.muted,
+            TextSize = 9,
         })
 
+        scroll.CanvasSize = UDim2.new(0, 0, 0, 1040)
         return scroll
     end
 
-    -- Показываем найденные варианты отдельным окном со списком.
+    -- Окно со списком найденных источников валюты.
     function self.showScan(ctx, scan, lines)
-        local gui = ctx.api.localPlayer() and ctx.api.resolvePath(ctx.api.localPlayer(), "PlayerGui")
+        local player = ctx.api.localPlayer()
+        local gui = player and ctx.api.resolvePath(player, "PlayerGui")
         if not gui then
             return
         end
@@ -4708,45 +4821,47 @@ SettingsUI.new = function(env)
         })
         local frame = widgets.frame(screen, {
             BackgroundColor3 = theme.panel,
-            Size = UDim2.new(0, 420, 0, 320),
-            Position = UDim2.new(0.5, -210, 0.5, -160),
+            Size = UDim2.new(0, 430, 0, 330),
+            Position = UDim2.new(0.5, -215, 0.5, -165),
         })
         widgets.corner(frame, theme.radius)
         widgets.stroke(frame, theme.accent, 1)
         widgets.label(frame, "НАЙДЕННЫЕ ИСТОЧНИКИ", {
-            Size = UDim2.new(1, -60, 0, 24),
-            Position = UDim2.new(0, 12, 0, 10),
+            Size = UDim2.new(1, -60, 0, 22),
+            Position = UDim2.new(0, 12, 0, 8),
             TextColor3 = theme.accent,
             Font = theme.fontBold,
-            TextSize = 12,
+            TextSize = 11,
         })
         local close = widgets.button(frame, "✕", {
             BackgroundColor3 = theme.panelAlt,
-            Size = UDim2.new(0, 24, 0, 24),
-            Position = UDim2.new(1, -34, 0, 8),
-            TextSize = 12,
+            Size = UDim2.new(0, 24, 0, 22),
+            Position = UDim2.new(1, -36, 0, 8),
+            TextSize = 11,
         })
         close.MouseButton1Click:Connect(function()
             screen:Destroy()
         end)
+
         local scroll = widgets.scroll(frame, {
-            Size = UDim2.new(1, -20, 1, -80),
-            Position = UDim2.new(0, 10, 0, 38),
+            Size = UDim2.new(1, -20, 1, -84),
+            Position = UDim2.new(0, 10, 0, 36),
         })
         for index, line in ipairs(lines) do
             widgets.label(scroll, line, {
-                Size = UDim2.new(1, 0, 0, 18),
-                LayoutOrder = index,
-                TextSize = 11,
+                Size = UDim2.new(1, -10, 0, 18),
+                Position = UDim2.new(0, 0, 0, (index - 1) * 19),
+                TextSize = 10,
                 TextColor3 = theme.text,
-                TextWrapped = true,
             })
         end
+        scroll.CanvasSize = UDim2.new(0, 0, 0, #lines * 19 + 4)
+
         local auto = widgets.button(frame, "Подставить автоматически", {
             BackgroundColor3 = theme.accent,
             Size = UDim2.new(0.5, -16, 0, 28),
-            Position = UDim2.new(0, 10, 1, -38),
-            TextSize = 11,
+            Position = UDim2.new(0, 10, 1, -40),
+            TextSize = 10,
         })
         auto.MouseButton1Click:Connect(function()
             local changed = ctx.api.autoconfigure(scan)
@@ -4756,19 +4871,20 @@ SettingsUI.new = function(env)
                 count = count + 1
             end
             if count == 0 then
-                ctx.notify("Не понял, какой источник использовать — выбери путь из списка", "warn")
+                ctx.notify("Не понял, что подставить — впиши путь вручную", "warn")
             else
                 ctx.notify(string.format("Подставлено источников: %d", count), "success")
             end
+            ctx.refreshNow()
             screen:Destroy()
         end)
-        local copyHint = widgets.button(frame, "Скопировать список в буфер", {
+        local copyButton = widgets.button(frame, "Скопировать список", {
             BackgroundColor3 = theme.panelAlt,
             Size = UDim2.new(0.5, -16, 0, 28),
-            Position = UDim2.new(0.5, 6, 1, -38),
-            TextSize = 11,
+            Position = UDim2.new(0.5, 6, 1, -40),
+            TextSize = 10,
         })
-        copyHint.MouseButton1Click:Connect(function()
+        copyButton.MouseButton1Click:Connect(function()
             local text = table.concat(lines, "\n")
             if type(setclipboard) == "function" then
                 pcall(setclipboard, text)
@@ -4783,7 +4899,8 @@ SettingsUI.new = function(env)
     function self.update(state, ctx)
         if self.refs.accountRow then
             local snap = state.snapshot and state:snapshot() or state
-            self.refs.accountRow.Text = string.format("аккаунт: %s (UserId %s)", tostring(snap.accountName), tostring(snap.accountId))
+            self.refs.accountRow.Text = string.format("аккаунт: %s (UserId %s)",
+                tostring(snap.accountName), tostring(snap.accountId))
         end
         if self.refs.storageRow and ctx and ctx.store then
             self.refs.storageRow.Text = "файл: " .. ctx.store.key()
@@ -4797,7 +4914,7 @@ return SettingsUI
 end
 
 MODULE_DEFS['ui.window'] = function(require)
--- Главное окно: перетаскивание, вкладки, подразделы.
+-- Главное окно: перетаскивание, вкладки, подразделы, сворачивание в кнопку-шарик.
 local Window = {}
 
 Window.new = function(env)
@@ -4805,6 +4922,12 @@ Window.new = function(env)
     local theme = env.theme
     local widgets = env.widgets
     local Util = env.util
+
+    local WIDTH = 640
+    local HEIGHT = 440
+    local TAB_HEIGHT = 36
+    local TAB_GAP = 6
+    local TAB_TOP = 8
 
     local self = {
         gui = nil,
@@ -4814,7 +4937,7 @@ Window.new = function(env)
         subTabs = {},
         currentTab = nil,
         visible = true,
-        built = {},
+        minimized = false,
     }
 
     local function parentGui()
@@ -4835,6 +4958,65 @@ Window.new = function(env)
         return api.resolvePath(player, "PlayerGui")
     end
 
+    -- Перетаскивание любого элемента (окно и кнопка-шарик).
+    local function makeDraggable(handle, target, dragButton, getStart)
+        local dragging = false
+        local dragStart = nil
+        local startPos = nil
+
+        handle.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1
+                or input.UserInputType == Enum.UserInputType.Touch then
+                dragging = true
+                dragStart = input.Position
+                startPos = target.Position
+            end
+        end)
+        handle.InputEnded:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1
+                or input.UserInputType == Enum.UserInputType.Touch then
+                dragging = false
+            end
+        end)
+        local connection = nil
+        local services = env.api and env.api.services()
+        local inputService = services and services.userInput
+        if not inputService and (type(game) == "userdata" or type(game) == "table") then
+            local ok, service = pcall(function()
+                return game:GetService("UserInputService")
+            end)
+            if ok then
+                inputService = service
+            end
+        end
+        if inputService then
+            pcall(function()
+                connection = inputService.InputChanged:Connect(function(input)
+                    if not dragging or not dragStart then
+                        return
+                    end
+                    if input.UserInputType ~= Enum.UserInputType.MouseMovement
+                        and input.UserInputType ~= Enum.UserInputType.Touch then
+                        return
+                    end
+                    local delta = input.Position - dragStart
+                    target.Position = UDim2.new(
+                        startPos.X.Scale, startPos.X.Offset + delta.X,
+                        startPos.Y.Scale, startPos.Y.Offset + delta.Y
+                    )
+                end)
+            end)
+        end
+        return function()
+            dragging = false
+            if connection then
+                pcall(function()
+                    connection:Disconnect()
+                end)
+            end
+        end
+    end
+
     function self.build(ctx)
         if self.gui then
             return self.gui
@@ -4845,6 +5027,7 @@ Window.new = function(env)
             return nil
         end
         self.ctx = ctx
+
         local gui = widgets.create("ScreenGui", {
             Name = "TDSHubWindow",
             ResetOnSpawn = false,
@@ -4854,38 +5037,49 @@ Window.new = function(env)
         })
         self.gui = gui
 
+        -- Окно -------------------------------------------------------------------
         local root = widgets.frame(gui, {
             BackgroundColor3 = theme.bg,
             BackgroundTransparency = theme.transparency,
-            Size = UDim2.new(0, 620, 0, 420),
-            Position = UDim2.new(0.5, -310, 0.5, -210),
+            Size = UDim2.new(0, WIDTH, 0, HEIGHT),
+            Position = UDim2.new(0.5, -WIDTH / 2, 0.5, -HEIGHT / 2),
         })
         widgets.corner(root, UDim.new(0, 12))
         widgets.stroke(root, theme.stroke, 1)
         self.root = root
 
-        -- Заголовок / перетаскивание -------------------------------------------
+        -- Шапка: она же ручка перетаскивания.
         local bar = widgets.frame(root, {
             BackgroundColor3 = theme.panel,
-            Size = UDim2.new(1, 0, 0, 42),
+            Size = UDim2.new(1, 0, 0, 40),
         })
         widgets.corner(bar, UDim.new(0, 12))
         widgets.label(bar, "TDS HUB", {
-            Size = UDim2.new(0, 120, 1, 0),
+            Size = UDim2.new(0, 110, 1, 0),
             Position = UDim2.new(0, 14, 0, 0),
             TextColor3 = theme.accent,
             Font = theme.fontBold,
             TextSize = 15,
         })
-        self.versionLabel = widgets.label(bar, "v—", {
+        widgets.label(bar, "v" .. tostring(ctx.version), {
             Size = UDim2.new(0, 80, 1, 0),
-            Position = UDim2.new(0, 118, 0, 0),
+            Position = UDim2.new(0, 112, 0, 0),
             TextColor3 = theme.muted,
-            TextSize = 11,
+            TextSize = 10,
         })
+
+        local hide = widgets.button(bar, "—", {
+            BackgroundColor3 = theme.panelAlt,
+            Size = UDim2.new(0, 28, 0, 26),
+            Position = UDim2.new(1, -70, 0.5, -13),
+            TextSize = 14,
+        })
+        hide.MouseButton1Click:Connect(function()
+            self.setMinimized(true)
+        end)
         local close = widgets.button(bar, "✕", {
-            BackgroundColor3 = Color3.fromRGB(80, 40, 46),
-            Size = UDim2.new(0, 26, 0, 26),
+            BackgroundColor3 = Color3.fromRGB(84, 40, 48),
+            Size = UDim2.new(0, 28, 0, 26),
             Position = UDim2.new(1, -36, 0.5, -13),
             TextSize = 13,
         })
@@ -4893,108 +5087,57 @@ Window.new = function(env)
             self.setVisible(false)
         end)
 
-        local dragArea = widgets.create("TextButton", {
+        local dragHandle = widgets.create("TextButton", {
             BackgroundTransparency = 1,
             Text = "",
-            Size = UDim2.new(1, -170, 1, 0),
+            Size = UDim2.new(1, -150, 1, 0),
             Position = UDim2.new(0, 0, 0, 0),
             Parent = bar,
         })
-        local dragging = false
-        local dragStart, startPos
-        dragArea.InputBegan:Connect(function(input)
-            if input.UserInputType == Enum.UserInputType.MouseButton1
-                or input.UserInputType == Enum.UserInputType.Touch then
-                dragging = true
-                dragStart = input.Position
-                startPos = root.Position
-            end
-        end)
-        dragArea.InputEnded:Connect(function(input)
-            if input.UserInputType == Enum.UserInputType.MouseButton1
-                or input.UserInputType == Enum.UserInputType.Touch then
-                dragging = false
-            end
-        end)
-        widgets.create("UIScale", { Scale = 1, Parent = root })
-        if type(game) == "userdata" or type(game) == "table" then
-            pcall(function()
-                game:GetService("UserInputService").InputChanged:Connect(function(input)
-                    if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
-                        or input.UserInputType == Enum.UserInputType.Touch) then
-                        local delta = input.Position - dragStart
-                        root.Position = UDim2.new(
-                            startPos.X.Scale, startPos.X.Offset + delta.X,
-                            startPos.Y.Scale, startPos.Y.Offset + delta.Y
-                        )
-                    end
-                end)
-            end)
-        end
+        self.stopDrag = makeDraggable(dragHandle, root, nil)
 
-        -- Левое меню -----------------------------------------------------------
+        -- Боковое меню ----------------------------------------------------------
         local sidebar = widgets.frame(root, {
             BackgroundColor3 = theme.panel,
-            Size = UDim2.new(0, 132, 1, -54),
+            Size = UDim2.new(0, 132, 1, -52),
             Position = UDim2.new(0, 8, 0, 46),
         })
         widgets.corner(sidebar, theme.radius)
-        widgets.create("UIListLayout", {
-            Padding = UDim.new(0, 6),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            Parent = sidebar,
-        })
-        widgets.create("UIPadding", {
-            PaddingTop = UDim.new(0, 8),
-            PaddingBottom = UDim.new(0, 8),
-            PaddingLeft = UDim.new(0, 8),
-            PaddingRight = UDim.new(0, 8),
-            Parent = sidebar,
-        })
 
         local content = widgets.frame(root, {
             BackgroundColor3 = theme.panelAlt,
-            BackgroundTransparency = 0.3,
-            Size = UDim2.new(1, -156, 1, -54),
+            BackgroundTransparency = 0.25,
+            Size = UDim2.new(1, -156, 1, -52),
             Position = UDim2.new(0, 148, 0, 46),
         })
         widgets.corner(content, theme.radius)
-        widgets.create("UIPadding", {
-            PaddingTop = UDim.new(0, 10),
-            PaddingBottom = UDim.new(0, 10),
-            PaddingLeft = UDim.new(0, 10),
-            PaddingRight = UDim.new(0, 10),
-            Parent = content,
-        })
         self.content = content
 
         local subBar = widgets.frame(content, {
             BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 28),
-        })
-        widgets.create("UIListLayout", {
-            FillDirection = Enum.FillDirection.Horizontal,
-            Padding = UDim.new(0, 6),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            Parent = subBar,
+            Size = UDim2.new(1, -20, 0, 28),
+            Position = UDim2.new(0, 10, 0, 8),
         })
         self.subBar = subBar
 
         local pageHolder = widgets.frame(content, {
             BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 1, -34),
-            Position = UDim2.new(0, 0, 0, 34),
+            Size = UDim2.new(1, -20, 1, -46),
+            Position = UDim2.new(0, 10, 0, 40),
         })
         self.pageHolder = pageHolder
 
-        -- Кнопки вкладок -------------------------------------------------------
-        local tabOrder = { { id = "farm", label = "Фарм" }, { id = "orders", label = "Заказы" }, { id = "settings", label = "Настройки" } }
+        local tabOrder = {
+            { id = "farm", label = "Фарм" },
+            { id = "orders", label = "Заказы" },
+            { id = "settings", label = "Настройки" },
+        }
         for index, tab in ipairs(tabOrder) do
             local button = widgets.button(sidebar, tab.label, {
                 BackgroundColor3 = theme.panelAlt,
-                Size = UDim2.new(1, 0, 0, 34),
+                Size = UDim2.new(1, -16, 0, TAB_HEIGHT),
+                Position = UDim2.new(0, 8, 0, TAB_TOP + (index - 1) * (TAB_HEIGHT + TAB_GAP)),
                 TextSize = 13,
-                LayoutOrder = index,
             })
             button.MouseButton1Click:Connect(function()
                 self.showTab(tab.id)
@@ -5002,25 +5145,90 @@ Window.new = function(env)
             self.tabs[tab.id] = button
         end
 
-        self.versionLabel.Text = "v" .. tostring(ctx.version)
-
-        -- Сборка страниц -------------------------------------------------------
-        self.pages.farm = widgets.frame(pageHolder, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 1, 0),
-        })
-        self.pages.orders = widgets.frame(pageHolder, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 1, 0),
-        })
-        self.pages.settings = widgets.frame(pageHolder, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 1, 0),
+        local hint = widgets.label(sidebar, "перетаскивай за шапку\n— свернуть в кнопку\n✕ — закрыть", {
+            Size = UDim2.new(1, -16, 0, 46),
+            Position = UDim2.new(0, 8, 1, -54),
+            TextSize = 9,
+            TextColor3 = theme.muted,
+            TextWrapped = true,
+            TextYAlignment = Enum.TextYAlignment.Top,
         })
 
-        self.farmPage = env.farmTab.build(self.pages.farm, ctx)
+        -- Страницы ---------------------------------------------------------------
+        for _, id in ipairs({ "farm", "orders", "settings" }) do
+            self.pages[id] = widgets.frame(pageHolder, {
+                BackgroundTransparency = 1,
+                Size = UDim2.new(1, 0, 1, 0),
+                Visible = false,
+            })
+        end
+
+        env.farmTab.build(self.pages.farm, ctx)
         self.buildOrders(ctx)
-        self.settingsPage = env.settingsTab.build(self.pages.settings, ctx)
+        env.settingsTab.build(self.pages.settings, ctx)
+
+        -- Кнопка-шарик (свёрнутое состояние) -------------------------------------
+        local bubble = widgets.create("TextButton", {
+            BackgroundColor3 = theme.accent,
+            AutoButtonColor = false,
+            Text = "",
+            Size = UDim2.new(0, 52, 0, 52),
+            Position = UDim2.new(0, 16, 0, 120),
+            Visible = false,
+            Parent = gui,
+        })
+        widgets.corner(bubble, UDim.new(1, 0))
+        widgets.stroke(bubble, Color3.fromRGB(255, 255, 255), 1)
+        widgets.label(bubble, "TDS", {
+            Size = UDim2.new(1, 0, 1, 0),
+            TextColor3 = Color3.fromRGB(255, 255, 255),
+            Font = theme.fontBold,
+            TextSize = 13,
+            TextXAlignment = Enum.TextXAlignment.Center,
+        })
+        local badge = widgets.label(bubble, "", {
+            Size = UDim2.new(0, 22, 0, 14),
+            Position = UDim2.new(1, -18, 1, -16),
+            TextColor3 = theme.green,
+            Font = theme.fontBold,
+            TextSize = 9,
+            TextXAlignment = Enum.TextXAlignment.Center,
+        })
+        self.bubbleBadge = badge
+        self.bubble = bubble
+
+        -- Кнопку можно и двигать, и нажимать: клик открывает окно только если
+        -- её не сдвинули (иначе перетаскивание всегда разворачивало бы меню).
+        local dragDistance = 0
+        bubble.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1
+                or input.UserInputType == Enum.UserInputType.Touch then
+                dragDistance = 0
+                bubble._pressPos = input.Position
+            end
+        end)
+        bubble.InputChanged:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseMovement
+                or input.UserInputType == Enum.UserInputType.Touch then
+                if bubble._pressPos then
+                    local delta = input.Position - bubble._pressPos
+                    dragDistance = math.max(dragDistance, math.abs(delta.X) + math.abs(delta.Y))
+                end
+            end
+        end)
+        bubble.InputEnded:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1
+                or input.UserInputType == Enum.UserInputType.Touch then
+                bubble._pressPos = nil
+            end
+        end)
+        bubble.MouseButton1Click:Connect(function()
+            if dragDistance > 6 then
+                return
+            end
+            self.setMinimized(false)
+        end)
+        self.stopBubbleDrag = makeDraggable(bubble, bubble, nil)
 
         self.showTab("farm")
         return gui
@@ -5038,8 +5246,8 @@ Window.new = function(env)
                 Size = UDim2.new(1, 0, 1, 0),
             }),
         }
-        self.createPage = env.ordersTab.buildCreate(self.subPages.create, ctx)
-        self.listPage = env.ordersTab.buildList(self.subPages.list, ctx)
+        env.ordersTab.buildCreate(self.subPages.create, ctx)
+        env.ordersTab.buildList(self.subPages.list, ctx)
         self.ordersTab = env.ordersTab
     end
 
@@ -5049,6 +5257,7 @@ Window.new = function(env)
                 child:Destroy()
             end
         end
+        self.subTabs = {}
         if self.currentTab ~= "orders" then
             return
         end
@@ -5056,13 +5265,12 @@ Window.new = function(env)
             { id = "create", label = "Создать заказ" },
             { id = "list", label = "Активные заказы" },
         }
-        self.subTabs = {}
         for index, def in ipairs(defs) do
             local button = widgets.button(self.subBar, def.label, {
                 BackgroundColor3 = theme.panelAlt,
-                Size = UDim2.new(0, 130, 1, 0),
-                TextSize = 11,
-                LayoutOrder = index,
+                Size = UDim2.new(0, 138, 1, 0),
+                Position = UDim2.new((index - 1) * 0.5, (index - 1) * 6, 0, 0),
+                TextSize = 10,
             })
             button.MouseButton1Click:Connect(function()
                 self.showSubTab(def.id)
@@ -5090,6 +5298,7 @@ Window.new = function(env)
     end
 
     function self.showOrdersList()
+        self.setMinimized(false)
         self.showTab("orders")
         self.showSubTab("list")
     end
@@ -5108,6 +5317,7 @@ Window.new = function(env)
         if id == "orders" then
             self.buildSubTabs()
         end
+        self.refresh(self.ctx and self.ctx.state, self.ctx and self.ctx.tracker)
     end
 
     function self.setVisible(state)
@@ -5119,20 +5329,50 @@ Window.new = function(env)
         end
     end
 
+    -- Свернуть в кнопку / развернуть обратно.
+    function self.setMinimized(state)
+        self.minimized = state and true or false
+        if self.root then
+            pcall(function()
+                self.root.Visible = not self.minimized
+            end)
+        end
+        if self.bubble then
+            pcall(function()
+                self.bubble.Visible = self.minimized
+            end)
+        end
+        if not self.minimized then
+            self.setVisible(true)
+        end
+        return self.minimized
+    end
+
     function self.toggle()
+        if self.minimized then
+            self.setMinimized(false)
+            return true
+        end
         self.setVisible(not self.visible)
         return self.visible
     end
 
+    function self.setBubbleText(text)
+        if self.bubbleBadge then
+            pcall(function()
+                self.bubbleBadge.Text = text or ""
+            end)
+        end
+    end
+
     function self.refresh(state, tracker)
-        if not self.gui or not self.visible then
+        if not self.gui or not self.visible or self.minimized then
             return
         end
         pcall(function()
-            if self.currentTab == "farm" and env.farmTab.update then
+            if self.currentTab == "farm" then
                 env.farmTab.update(state, tracker)
-            end
-            if self.currentTab == "settings" and env.settingsTab.update then
+            elseif self.currentTab == "settings" then
                 env.settingsTab.update(state, self.ctx)
             end
         end)
@@ -5402,7 +5642,17 @@ App.new = function(env)
             autoplay = function() return self.autoplay end,
             teleport = function() return self.teleport end,
             setHudVisible = function(value)
-                hud.setVisible(value)
+                config.ui.showHud = value
+                hud.setVisible(value and true or false)
+            end,
+            minimizeWindow = function()
+                if self.window then
+                    self.window.setMinimized(true)
+                end
+            end,
+            notifySetEnabled = function(value)
+                notify.enabled = value and true or false
+                config.ui.notifications = value and true or false
             end,
             applyHotkey = function()
                 self.applyHotkey()
@@ -5501,6 +5751,11 @@ App.new = function(env)
             end
             hud.update(state, tracker, orderInfo)
             window.refresh(state, tracker)
+            if active and window.setBubbleText then
+                window.setBubbleText(string.format("%d%%", math.floor(orders.progress(active))))
+            elseif window.setBubbleText then
+                window.setBubbleText("")
+            end
         end
 
         -- Опрос баланса ---------------------------------------------------------
@@ -5550,6 +5805,14 @@ App.new = function(env)
                 local entry = tracker.endGame("lobby")
                 if entry then
                     Util.log("игра закончена: %s монет за %s", Util.shortNumber(entry.coins), Util.formatDuration(entry.duration))
+                    -- Засчитываем игру как +1 к цели заказа (если задана в уровнях).
+                    if config.autoplay.countGames ~= false then
+                        local order = orders.accepted()
+                        if order and (order.levelsGoal or 0) > 0 then
+                            orders.addEarned(0, 0, 1)
+                            notify.push("Заказ: +1 сыгранная игра", "info")
+                        end
+                    end
                 end
             end
             self.updateHud()
@@ -5586,10 +5849,7 @@ App.new = function(env)
                     local keyCode = inputObject.KeyCode
                     local name = tostring(keyCode):gsub("Enum.KeyCode.", "")
                     if name == keyName then
-                        local visible = window.toggle()
-                        if hud.gui then
-                            hud.setVisible(visible)
-                        end
+                        window.toggle()
                     end
                 end)
             end)
@@ -5682,6 +5942,7 @@ App.new = function(env)
                 end
             end)
 
+            hud.setVisible(config.ui.showHud ~= false)
             notify.success(string.format("TDS Hub v%s загружен. Меню: %s", ctx.version, config.ui.toggleKey))
             Util.log("хаб запущен: %s (%s)", tostring(state.placeName), tostring(state.placeKind))
             return self

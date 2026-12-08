@@ -313,42 +313,227 @@ T.test("тикеты читаются и отключаются переключ
     assert(api.snapshot().tickets == 999, "снова читаются: " .. tostring(api.snapshot().tickets))
 end)
 
--- Инварианты вёрстки: ловят наложения элементов, которые не видно в юнит-тестах.
-local function checkLayout(api, label)
-    local hub = api.hub
-    local roots = { hub.window and hub.window.gui, hub.hud and hub.hud.gui }
+-- Инварианты вёрстки: у всех видимых элементов должны быть реальные размеры.
+-- Абсолютные размеры в пикселях: учитываем Scale относительно родителя.
+local function sizeOf(guiObject)
+    local size = guiObject.Size
+    if not size then
+        return 0, 0
+    end
+    local parentWidth, parentHeight = 0, 0
+    local parent = guiObject.Parent
+    if parent and parent.Size then
+        parentWidth, parentHeight = sizeOf(parent)
+    end
+    return size.X.Scale * parentWidth + size.X.Offset,
+        size.Y.Scale * parentHeight + size.Y.Offset
+end
+
+local function collectProblems(root, label)
     local problems = {}
-    for _, root in ipairs(roots) do
-        if root then
-            for _, node in ipairs(root:GetDescendants()) do
-                local className = node.ClassName
-                if className == "Frame" or className == "ScrollingFrame" then
-                    local hasList = node:FindFirstChildOfClass("UIListLayout") ~= nil
-                    local autoHeight = node.AutomaticSize == Enum.AutomaticSize.Y
-                    -- Карточка с автоматической высотой обязана иметь список,
-                    -- иначе дети будут наложены друг на друга.
-                    if autoHeight and not hasList and #node:GetChildren() > 1 then
-                        local positioned = 0
-                        for _, child in ipairs(node:GetChildren()) do
-                            if child.ClassName == "Frame" and child.Position and child.Position.Y.Offset > 0 then
-                                positioned = positioned + 1
-                            end
-                        end
-                        if positioned >= 2 then
-                            problems[#problems + 1] = string.format("%s: %s без UIListLayout", label, node.Name)
-                        end
-                    end
+    local function walk(node, inheritedVisible)
+        local visible = inheritedVisible
+        if node.Visible == false then
+            visible = false
+        end
+        if visible then
+            local className = node.ClassName
+            if className == "Frame" or className == "TextButton" or className == "TextLabel"
+                or className == "ScrollingFrame" or className == "TextBox" then
+                local w, h = sizeOf(node)
+                if h <= 1 and #node:GetChildren() > 2 then
+                    problems[#problems + 1] = string.format("%s: %s:%s высота %d", label, className, node.Name, h)
+                end
+            end
+        end
+        for _, child in ipairs(node:GetChildren()) do
+            walk(child, visible)
+        end
+    end
+    walk(root, true)
+    return problems
+end
+
+T.test("вёрстка: у видимых элементов есть размеры", function()
+    local api = bootRelease({})
+    local hub = api.hub
+    local problems = {}
+    for _, tab in ipairs({ { "farm", nil }, { "orders", "create" }, { "orders", "list" }, { "settings", nil } }) do
+        hub.window.showTab(tab[1])
+        if tab[2] then
+            hub.window.showSubTab(tab[2])
+        end
+        hub.ctx.refreshAll()
+        for _, item in ipairs(collectProblems(hub.window.gui, tab[1] .. ":" .. tostring(tab[2]))) do
+            problems[#problems + 1] = item
+        end
+    end
+    assert(#problems == 0, table.concat(problems, " | "))
+end)
+
+T.test("вёрстка: карточки «Фарм» видны на экране", function()
+    local api = bootRelease({})
+    local hub = api.hub
+    hub.window.showTab("farm")
+    local cards = {}
+    for _, node in ipairs(hub.window.gui:GetDescendants()) do
+        if node.ClassName == "Frame" and node.Visible ~= false then
+            local w, h = sizeOf(node)
+            local okParent = node.Parent and node.Parent.Visible ~= false
+            if okParent and w > 300 and h >= 140 then
+                cards[#cards + 1] = node
+            end
+        end
+    end
+    assert(#cards >= 3, "ожидались 3 карточки (баланс, фарм, настройки), найдено " .. tostring(#cards))
+end)
+
+T.test("HUD виден и показывает валюту", function()
+    local api = bootRelease({ coins = 1500, gems = 25, tickets = 40 })
+    local hub = api.hub
+    assert(hub.hud.gui ~= nil, "HUD создан")
+    assert(hub.hud.gui.Enabled ~= false, "HUD включён")
+    local texts = {}
+    for _, node in ipairs(hub.hud.gui:GetDescendants()) do
+        if node.ClassName == "TextLabel" and node.Text and node.Text ~= "" then
+            texts[node.Text] = true
+        end
+    end
+    assert(texts["1.5K"] or texts["1.50K"] or texts["1500"], "монеты в HUD: " .. table.concat((function()
+        local list = {}
+        for text in pairs(texts) do list[#list + 1] = text end
+        return list
+    end)(), ","))
+end)
+
+T.test("сворачивание в кнопку и обратно", function()
+    local api = bootRelease({})
+    local hub = api.hub
+    local window = hub.window
+    assert(window.root.Visible ~= false, "окно развёрнуто")
+    assert(window.bubble.Visible == false, "кнопка спрятана")
+
+    window.setMinimized(true)
+    assert(window.root.Visible == false, "окно скрыто")
+    assert(window.bubble.Visible == true, "кнопка показана")
+
+    window.setMinimized(false)
+    assert(window.root.Visible == true, "окно вернулось")
+    assert(window.bubble.Visible == false, "кнопка спрятана")
+end)
+
+T.test("кнопка-шарик не открывает окно после перетаскивания", function()
+    local api = bootRelease({})
+    local window = api.hub.window
+    window.setMinimized(true)
+    local bubble = window.bubble
+    local before = bubble.Position.X.Offset
+    bubble.InputBegan:Fire({ UserInputType = Enum.UserInputType.MouseButton1, Position = Vector2.new(10, 10) })
+    bubble.InputChanged:Fire({ UserInputType = Enum.UserInputType.MouseMovement, Position = Vector2.new(60, 40) })
+    Mock.services.UserInputService.InputChanged:Fire({ UserInputType = Enum.UserInputType.MouseMovement, Position = Vector2.new(60, 40) })
+    bubble.InputEnded:Fire({ UserInputType = Enum.UserInputType.MouseButton1, Position = Vector2.new(60, 40) })
+    bubble.MouseButton1Click:Fire()
+    assert(bubble.Position.X.Offset ~= before, "кнопка сдвинулась: " .. before .. " -> " .. bubble.Position.X.Offset)
+    assert(window.minimized == true, "после перетаскивания окно не открылось")
+
+    -- А обычный клик открывает.
+    bubble.InputBegan:Fire({ UserInputType = Enum.UserInputType.MouseButton1, Position = Vector2.new(10, 10) })
+    bubble.InputEnded:Fire({ UserInputType = Enum.UserInputType.MouseButton1, Position = Vector2.new(10, 10) })
+    bubble.MouseButton1Click:Fire()
+    assert(window.minimized == false, "клик развернул окно")
+end)
+
+T.test("окно перетаскивается за шапку", function()
+    local api = bootRelease({})
+    local window = api.hub.window
+    local handle = nil
+    -- Ручка перетаскивания — прямой потомок шапки (шапка сама лежит в root).
+    for _, child in ipairs(window.root:GetDescendants()) do
+        if child.ClassName == "TextButton" and child.Text == "" and child.Parent
+            and child.Parent.Parent == window.root then
+            handle = child
+        end
+    end
+    assert(handle, "нашлась ручка перетаскивания")
+    local startX = window.root.Position.X.Offset
+    handle.InputBegan:Fire({ UserInputType = Enum.UserInputType.MouseButton1, Position = Vector2.new(100, 100) })
+    Mock.services.UserInputService.InputChanged:Fire({
+        UserInputType = Enum.UserInputType.MouseMovement,
+        Position = Vector2.new(180, 160),
+    })
+    assert(window.root.Position.X.Offset == startX + 80,
+        string.format("окно сдвинулось по X: %s -> %s (ручка %s)", tostring(startX),
+            tostring(window.root.Position.X.Offset), tostring(handle and handle.Name)))
+    handle.InputEnded:Fire({ UserInputType = Enum.UserInputType.MouseButton1, Position = Vector2.new(180, 160) })
+end)
+
+T.test("кнопки в «Фарм» действительно срабатывают", function()
+    local api = bootRelease({})
+    local hub = api.hub
+    hub.window.showTab("farm")
+    local buttons = {}
+    for _, node in ipairs(hub.window.gui:GetDescendants()) do
+        if node.ClassName == "TextButton" and node.Text ~= "" and node.Visible ~= false then
+            buttons[node.Text] = node
+        end
+    end
+    assert(buttons["Обновить баланс"], "кнопка обновления есть")
+    buttons["Обновить баланс"].MouseButton1Click:Fire()
+    assert(buttons["Играть сейчас"], "кнопка игры есть")
+    buttons["Играть сейчас"].MouseButton1Click:Fire()
+    assert(buttons["Свернуть в кнопку"], "кнопка сворачивания есть")
+    buttons["Свернуть в кнопку"].MouseButton1Click:Fire()
+    assert(hub.window.minimized, "окно свернулось по кнопке")
+end)
+
+T.test("переключатель тикетов в «Фарм» меняет настройку", function()
+    local api = bootRelease({ tickets = 5 })
+    local hub = api.hub
+    hub.window.showTab("farm")
+    local toggleButton = nil
+    for _, node in ipairs(hub.window.gui:GetDescendants()) do
+        if node.ClassName == "TextButton" and node.Text == "" and node.Parent
+            and node.Parent.ClassName == "Frame" and node.Parent.Parent
+            and node.Parent.Parent.ClassName == "Frame" then
+            -- ищем строку с подписью «Использовать тикеты»
+            for _, label in ipairs(node.Parent:GetChildren()) do
+                if label.ClassName == "TextLabel" and label.Text == "Использовать тикеты" then
+                    toggleButton = node
                 end
             end
         end
     end
-    return problems
-end
+    assert(toggleButton, "переключатель найден")
+    local before = hub.config.ui.useTickets
+    toggleButton.MouseButton1Click:Fire()
+    assert(hub.config.ui.useTickets == not before, "настройка переключилась")
+end)
 
-T.test("вёрстка: карточки используют списки, элементы не наложены", function()
-    local api = bootRelease({})
-    local problems = checkLayout(api, "старт")
-    assert(#problems == 0, table.concat(problems, "; "))
+T.test("заказ в уровнях: игра засчитывается как +1", function()
+    local api = bootRelease({ coins = 0, gems = 0, placeId = 111, gameName = "TDS Lobby" })
+    local hub = api.hub
+    local order = api.createOrder({ name = "уровни", levelsBefore = 10, levelsGoal = 2 })
+    assert(order, "заказ создан")
+    api.acceptOrder(order.id)
+
+    game.PlaceId = 3260590327
+    game.Name = "Tower Defense Simulator"
+    hub.onPlaceChanged()      -- вход в матч
+    hub.pollCurrency(true)
+    game.PlaceId = 111
+    game.Name = "TDS Lobby"
+    hub.onPlaceChanged()      -- возврат в лобби => +1 игра
+    assert(order.levelsEarned == 1, "засчитана игра: " .. tostring(order.levelsEarned))
+
+    game.PlaceId = 3260590327
+    game.Name = "Tower Defense Simulator"
+    hub.onPlaceChanged()
+    hub.pollCurrency(true)   -- лобби -> матч начинает новую игровую сессию
+    game.PlaceId = 111
+    game.Name = "TDS Lobby"
+    hub.onPlaceChanged()
+    assert(order.levelsEarned == 2, "две игры: " .. tostring(order.levelsEarned))
+    assert(order.status == "done", "две игры закрыли заказ: " .. tostring(order.status))
 end)
 
 -- Запуск ---------------------------------------------------------------------

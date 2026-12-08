@@ -14,6 +14,47 @@ Hud.new = function(env)
         visible = true,
     }
 
+    local function panelDraggable(panel)
+        local dragging = false
+        local startPos = nil
+        local pressPos = nil
+        panel.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1
+                or input.UserInputType == Enum.UserInputType.Touch then
+                dragging = true
+                pressPos = input.Position
+                startPos = panel.Position
+            end
+        end)
+        panel.InputEnded:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1
+                or input.UserInputType == Enum.UserInputType.Touch then
+                dragging = false
+            end
+        end)
+        local api = env.api
+        local services = api and api.services()
+        local inputService = services and services.userInput
+        if inputService then
+            pcall(function()
+                inputService.InputChanged:Connect(function(input)
+                    if not dragging or not pressPos then
+                        return
+                    end
+                    if input.UserInputType ~= Enum.UserInputType.MouseMovement
+                        and input.UserInputType ~= Enum.UserInputType.Touch then
+                        return
+                    end
+                    local delta = input.Position - pressPos
+                    panel.Position = UDim2.new(
+                        startPos.X.Scale, startPos.X.Offset + delta.X,
+                        startPos.Y.Scale, startPos.Y.Offset + delta.Y
+                    )
+                end)
+            end)
+        end
+    end
+
     local function parentGui()
         local api = env.api
         if not api then
@@ -53,106 +94,78 @@ Hud.new = function(env)
         local panel = widgets.frame(gui, {
             BackgroundColor3 = theme.panel,
             BackgroundTransparency = theme.transparency,
-            Size = UDim2.new(0, 230, 0, 0),
-            AutomaticSize = Enum.AutomaticSize.Y,
+            Size = UDim2.new(0, 216, 0, 168),
             Position = UDim2.new(0, 16, 0, 16),
         })
         widgets.corner(panel, theme.radius)
         widgets.stroke(panel, theme.stroke, 1)
-        widgets.create("UIPadding", {
-            PaddingTop = UDim.new(0, 10),
-            PaddingBottom = UDim.new(0, 10),
-            PaddingLeft = UDim.new(0, 12),
-            PaddingRight = UDim.new(0, 12),
-            Parent = panel,
-        })
-        widgets.create("UIListLayout", {
-            Padding = UDim.new(0, 4),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            Parent = panel,
-        })
+        panelDraggable(panel)
 
-        local titleRow = widgets.frame(panel, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 20),
-            LayoutOrder = 1,
-        })
-        widgets.label(titleRow, "TDS HUB", {
-            Size = UDim2.new(0.6, 0, 1, 0),
+        local titleRow = widgets.label(panel, "TDS HUB", {
+            Size = UDim2.new(0, 100, 0, 18),
+            Position = UDim2.new(0, 10, 0, 6),
             TextColor3 = theme.accent,
             Font = theme.fontBold,
-            TextSize = 13,
+            TextSize = 12,
         })
-        local status = widgets.label(titleRow, "ожидание", {
-            Size = UDim2.new(0.4, 0, 1, 0),
-            Position = UDim2.new(0.6, 0, 0, 0),
+        local status = widgets.label(panel, "—", {
+            Size = UDim2.new(0, 96, 0, 18),
+            Position = UDim2.new(1, -106, 0, 6),
             TextXAlignment = Enum.TextXAlignment.Right,
-            TextColor3 = theme.muted,
-            TextSize = 11,
-        })
-        self.labels.status = status
-
-        local function moneyRow(order, icon, color, initial)
-            local row = widgets.frame(panel, {
-                BackgroundTransparency = 1,
-                Size = UDim2.new(1, 0, 0, 24),
-                LayoutOrder = order,
-            })
-            widgets.label(row, icon, {
-                Size = UDim2.new(0, 16, 1, 0),
-                TextColor3 = color,
-                TextSize = 15,
-                Font = theme.fontBold,
-            })
-            local value = widgets.label(row, initial, {
-                Size = UDim2.new(1, -20, 1, 0),
-                Position = UDim2.new(0, 20, 0, 0),
-                TextSize = 15,
-                Font = theme.fontBold,
-            })
-            return value
-        end
-
-        self.labels.coins = moneyRow(2, "●", theme.yellow, "0")
-        self.labels.gems = moneyRow(3, "◆", theme.blue, "0")
-        self.labels.tickets = moneyRow(4, "▲", theme.green, "0")
-        self.labels.ticketsRow = self.labels.tickets.Parent
-
-        local sourceRow = widgets.frame(panel, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 16),
-            LayoutOrder = 4,
-        })
-        self.labels.source = widgets.label(sourceRow, "источник: —", {
-            Size = UDim2.new(1, 0, 1, 0),
             TextColor3 = theme.muted,
             TextSize = 10,
         })
+        self.labels.status = status
 
-        self.labels.game = widgets.label(panel, "матч: —", {
-            Size = UDim2.new(1, 0, 0, 18),
+        local function moneyRow(y, icon, color, initial)
+            widgets.label(panel, icon, {
+                Size = UDim2.new(0, 14, 0, 20),
+                Position = UDim2.new(0, 10, 0, y),
+                TextColor3 = color,
+                TextSize = 13,
+                Font = theme.fontBold,
+            })
+            return widgets.label(panel, initial, {
+                Size = UDim2.new(1, -34, 0, 20),
+                Position = UDim2.new(0, 26, 0, y),
+                TextSize = 13,
+                Font = theme.fontBold,
+            })
+        end
+
+        self.labels.coins = moneyRow(24, "●", theme.yellow, "—")
+        self.labels.gems = moneyRow(44, "◆", theme.blue, "—")
+        self.labels.tickets = moneyRow(64, "▲", theme.green, "—")
+        self.labels.ticketsRow = self.labels.tickets.Parent
+
+        self.labels.source = widgets.label(panel, "источник: —", {
+            Size = UDim2.new(1, -20, 0, 14),
+            Position = UDim2.new(0, 10, 0, 86),
             TextColor3 = theme.muted,
-            TextSize = 11,
-            LayoutOrder = 5,
+            TextSize = 9,
         })
-
-        self.labels.order = widgets.label(panel, "заказ: не принят", {
-            Size = UDim2.new(1, 0, 0, 18),
+        self.labels.game = widgets.label(panel, "матч: —", {
+            Size = UDim2.new(1, -20, 0, 14),
+            Position = UDim2.new(0, 10, 0, 100),
             TextColor3 = theme.muted,
-            TextSize = 11,
-            TextWrapped = true,
-            LayoutOrder = 6,
+            TextSize = 9,
+        })
+        self.labels.order = widgets.label(panel, "заказ: не принят", {
+            Size = UDim2.new(1, -20, 0, 14),
+            Position = UDim2.new(0, 10, 0, 114),
+            TextColor3 = theme.muted,
+            TextSize = 9,
         })
 
         self.progress = widgets.progress(panel, 0, theme.accent)
-        self.progress.LayoutOrder = 7
-        self.progress.Visible = false
+        self.progress.Size = UDim2.new(1, -20, 0, 6)
+        self.progress.Position = UDim2.new(0, 10, 0, 130)
 
         local openButton = widgets.button(panel, "Открыть меню  [RShift]", {
             BackgroundColor3 = theme.accent,
-            Size = UDim2.new(1, 0, 0, 26),
-            TextSize = 12,
-            LayoutOrder = 8,
+            Size = UDim2.new(1, -20, 0, 22),
+            Position = UDim2.new(0, 10, 0, 140),
+            TextSize = 10,
         })
         openButton.MouseButton1Click:Connect(function()
             if env.onOpenWindow then

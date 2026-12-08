@@ -127,4 +127,27 @@ T:test("нельзя принять выполненный заказ", function
     assert(ok == false and err ~= nil)
 end)
 
+T:test("цель в уровнях: каждая игра добавляет прогресс", function()
+    local orders = Orders.new({ util = Util })
+    local order, err = orders.create({ name = "5 уровней", levelsBefore = 12, levelsGoal = 5 })
+    assert(order, err)
+    assert(order.levelsAfter == 17, "после фарма 17 уровней")
+    orders.accept(order.id)
+    orders.addEarned(0, 0, 2)
+    assert(order.levelsEarned == 2)
+    assert(orders.progress(order) == 40, "40%")
+    orders.addEarned(0, 0, 3)
+    assert(order.status == "done", "пять игр закрыли заказ")
+end)
+
+T:test("смешанная цель: нужны и монеты, и уровни", function()
+    local orders = Orders.new({ util = Util })
+    local order = orders.create({ name = "микс", coinsGoal = 100, levelsGoal = 2 })
+    orders.accept(order.id)
+    orders.applyDelta(100, 0, 0)
+    assert(order.status == "active", "монеты набраны, уровней нет")
+    orders.addEarned(0, 0, 2)
+    assert(order.status == "done", "теперь всё выполнено")
+end)
+
 return T

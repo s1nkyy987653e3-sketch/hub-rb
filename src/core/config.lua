@@ -90,6 +90,8 @@ function Config.defaults()
         ui = {
             toggleKey = "RightShift",
             useTickets = true,
+            -- Показывать мини-меню (HUD) на экране.
+            showHud = true,
             accent = "#7C5CFF",
             -- Прозрачность окна 0..1
             transparency = 0.08,

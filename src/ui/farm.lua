@@ -1,5 +1,5 @@
 -- Раздел «Фарм»: баланс, заработок за игру, длительность, доход в час,
--- переключатель тикетов и настройки авто-входа в матч.
+-- переключатели и кнопки. Все высоты заданы явно — карточки не схлопываются.
 local FarmTab = {}
 
 FarmTab.new = function(env)
@@ -8,7 +8,36 @@ FarmTab.new = function(env)
     local widgets = env.widgets
     local Util = env.util
 
-    local self = { rows = {}, refs = {} }
+    local self = { refs = {} }
+
+    local function moneyBlock(parent, x, width, icon, color, caption)
+        local holder = widgets.frame(parent, {
+            BackgroundColor3 = theme.panelAlt,
+            Size = UDim2.new(width, -6, 1, 0),
+            Position = UDim2.new(x, 0, 0, 0),
+        })
+        widgets.corner(holder, theme.radiusSmall)
+        widgets.label(holder, icon, {
+            Size = UDim2.new(0, 20, 0, 22),
+            Position = UDim2.new(0, 10, 0, 8),
+            TextColor3 = color,
+            TextSize = 16,
+            Font = theme.fontBold,
+        })
+        local value = widgets.label(holder, "—", {
+            Size = UDim2.new(1, -36, 0, 22),
+            Position = UDim2.new(0, 32, 0, 6),
+            TextSize = 16,
+            Font = theme.fontBold,
+        })
+        local cap = widgets.label(holder, caption, {
+            Size = UDim2.new(1, -36, 0, 14),
+            Position = UDim2.new(0, 32, 0, 27),
+            TextColor3 = theme.muted,
+            TextSize = 9,
+        })
+        return value, cap
+    end
 
     function self.build(parent, ctx)
         self.ctx = ctx
@@ -17,167 +46,143 @@ FarmTab.new = function(env)
         })
         self.refs.scroll = scroll
 
-        -- Баланс ---------------------------------------------------------------
-        local balanceCard = widgets.card(scroll)
-        balanceCard.LayoutOrder = 1
-        widgets.vlist(balanceCard, 6)
-        local header = widgets.frame(balanceCard, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 20),
-            LayoutOrder = 1,
+        -- БАЛАНС ---------------------------------------------------------------
+        local balanceCard = widgets.card(scroll, {
+            Size = UDim2.new(1, 0, 0, 190),
+            Position = UDim2.new(0, 0, 0, 0),
         })
-        widgets.label(header, "БАЛАНС", {
-            Size = UDim2.new(0.5, 0, 1, 0),
-            TextColor3 = theme.muted,
-            TextSize = 11,
-            Font = theme.fontBold,
-        })
-        self.refs.balanceChip = widgets.chip(header, "—", theme.panelAlt)
-        self.refs.balanceChip.Position = UDim2.new(1, -90, 0, 0)
-        self.refs.balanceChip.Size = UDim2.new(0, 88, 0, 20)
+        widgets.cardTitle(balanceCard, "БАЛАНС")
+        self.refs.balanceChip = widgets.chip(balanceCard, "—", theme.panelAlt)
+        self.refs.balanceChip.Size = UDim2.new(0, 84, 0, 18)
+        self.refs.balanceChip.Position = UDim2.new(1, -96, 0, 7)
         self.refs.balanceChip.TextXAlignment = Enum.TextXAlignment.Center
 
         local moneyRow = widgets.frame(balanceCard, {
             BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 44),
-            LayoutOrder = 2,
+            Size = UDim2.new(1, -24, 0, 44),
+            Position = UDim2.new(0, 12, 0, 30),
         })
-        local function moneyBlock(x, icon, color, caption)
-            local holder = widgets.frame(moneyRow, {
-                BackgroundColor3 = theme.panelAlt,
-                Size = UDim2.new(0.5, -6, 1, 0),
-                Position = UDim2.new(x, 0, 0, 0),
-            })
-            widgets.corner(holder, theme.radiusSmall)
-            widgets.label(holder, icon, {
-                Size = UDim2.new(0, 20, 1, 0),
-                Position = UDim2.new(0, 10, 0, 0),
-                TextColor3 = color,
-                TextSize = 18,
-                Font = theme.fontBold,
-            })
-            local value = widgets.label(holder, "—", {
-                Size = UDim2.new(1, -36, 0, 22),
-                Position = UDim2.new(0, 32, 0, 6),
-                TextSize = 17,
-                Font = theme.fontBold,
-            })
-            local cap = widgets.label(holder, caption, {
-                Size = UDim2.new(1, -36, 0, 14),
-                Position = UDim2.new(0, 32, 0, 26),
-                TextColor3 = theme.muted,
-                TextSize = 10,
-            })
-            return value, cap
-        end
-        self.refs.coins, self.refs.coinsCap = moneyBlock(0, "●", theme.yellow, "монеты")
-        self.refs.gems, self.refs.gemsCap = moneyBlock(0.5, "◆", theme.blue, "гемы")
-        local ticketsRow = widgets.frame(balanceCard, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 44),
-            LayoutOrder = 3,
-        })
-        local ticketsHolder = widgets.frame(ticketsRow, {
+        self.refs.coins, self.refs.coinsCap = moneyBlock(moneyRow, 0, 0.5, "●", theme.yellow, "монеты")
+        self.refs.gems, self.refs.gemsCap = moneyBlock(moneyRow, 0.5, 0.5, "◆", theme.blue, "гемы")
+
+        self.refs.ticketsRow = widgets.frame(balanceCard, {
             BackgroundColor3 = theme.panelAlt,
-            Size = UDim2.new(1, 0, 1, 0),
+            Size = UDim2.new(1, -24, 0, 42),
+            Position = UDim2.new(0, 12, 0, 80),
         })
-        widgets.corner(ticketsHolder, theme.radiusSmall)
-        widgets.label(ticketsHolder, "▲", {
-            Size = UDim2.new(0, 20, 1, 0),
-            Position = UDim2.new(0, 10, 0, 0),
+        widgets.corner(self.refs.ticketsRow, theme.radiusSmall)
+        widgets.label(self.refs.ticketsRow, "▲", {
+            Size = UDim2.new(0, 20, 0, 22),
+            Position = UDim2.new(0, 10, 0, 6),
             TextColor3 = theme.green,
-            TextSize = 18,
+            TextSize = 16,
             Font = theme.fontBold,
         })
-        self.refs.ticketsValue = widgets.label(ticketsHolder, "—", {
-            Size = UDim2.new(0.5, -36, 0, 22),
-            Position = UDim2.new(0, 32, 0, 6),
-            TextSize = 17,
+        self.refs.ticketsValue = widgets.label(self.refs.ticketsRow, "—", {
+            Size = UDim2.new(1, -36, 0, 22),
+            Position = UDim2.new(0, 32, 0, 4),
+            TextSize = 16,
             Font = theme.fontBold,
         })
-        self.refs.ticketsCap = widgets.label(ticketsHolder, "тикеты · выключены в настройках", {
-            Size = UDim2.new(0.6, -36, 0, 14),
-            Position = UDim2.new(0, 32, 0, 26),
+        self.refs.ticketsCap = widgets.label(self.refs.ticketsRow, "тикеты", {
+            Size = UDim2.new(1, -36, 0, 14),
+            Position = UDim2.new(0, 32, 0, 25),
+            TextColor3 = theme.muted,
+            TextSize = 9,
+        })
+
+        local sourceLabel = widgets.label(balanceCard, "источник: —", {
+            Size = UDim2.new(1, -24, 0, 14),
+            Position = UDim2.new(0, 12, 0, 128),
             TextColor3 = theme.muted,
             TextSize = 10,
         })
-        self.refs.ticketsRow = ticketsRow
+        self.refs.source = sourceLabel
 
-        -- Статистика фарма ----------------------------------------------------
-        local farmCard = widgets.card(scroll)
-        farmCard.LayoutOrder = 2
-        widgets.vlist(farmCard, 6)
-        widgets.label(farmCard, "ФАРМ", {
-            Size = UDim2.new(1, 0, 0, 18),
-            TextColor3 = theme.muted,
+        local refresh = widgets.button(balanceCard, "Обновить баланс", {
+            BackgroundColor3 = theme.panelAlt,
+            Size = UDim2.new(1, -24, 0, 26),
+            Position = UDim2.new(0, 12, 0, 148),
             TextSize = 11,
-            Font = theme.fontBold,
         })
-        local farmBody = widgets.frame(farmCard, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 0),
-            AutomaticSize = Enum.AutomaticSize.Y,
-            LayoutOrder = 2,
-        })
-        widgets.create("UIListLayout", {
-            Padding = UDim.new(0, 2),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            Parent = farmBody,
-        })
-        self.refs.lastCoins = widgets.statRow(farmBody, "Получено монет за игру")
-        self.refs.lastGems = widgets.statRow(farmBody, "Получено гемов за игру")
-        self.refs.duration = widgets.statRow(farmBody, "Длительность игры")
-        self.refs.coinsPerHour = widgets.statRow(farmBody, "Монет в час")
-        self.refs.gemsPerHour = widgets.statRow(farmBody, "Гемов в час")
-        self.refs.games = widgets.statRow(farmBody, "Игр в сессии")
-        self.refs.session = widgets.statRow(farmBody, "Всего за сессию")
+        refresh.MouseButton1Click:Connect(function()
+            ctx.refreshNow()
+            ctx.notify("Баланс запрошен заново", "info")
+        end)
 
-        -- Настройки фарма -----------------------------------------------------
-        local optionsCard = widgets.card(scroll)
-        optionsCard.LayoutOrder = 3
-        widgets.vlist(optionsCard, 6)
-        widgets.label(optionsCard, "НАСТРОЙКИ ФАРМА", {
-            Size = UDim2.new(1, 0, 0, 18),
-            TextColor3 = theme.muted,
+        -- ФАРМ ----------------------------------------------------------------
+        local farmCard = widgets.card(scroll, {
+            Size = UDim2.new(1, 0, 0, 194),
+            Position = UDim2.new(0, 0, 0, 200),
         })
-        local optionsBody = widgets.frame(optionsCard, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 0),
-            AutomaticSize = Enum.AutomaticSize.Y,
-            LayoutOrder = 2,
+        widgets.cardTitle(farmCard, "ФАРМ")
+        self.refs.lastCoins = widgets.statRow(farmCard, "Монет за последнюю игру", {
+            Position = UDim2.new(0, 12, 0, 30),
+            Size = UDim2.new(1, -24, 0, 18),
         })
-        widgets.create("UIListLayout", {
-            Padding = UDim.new(0, 6),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            Parent = optionsBody,
+        self.refs.lastGems = widgets.statRow(farmCard, "Гемов за последнюю игру", {
+            Position = UDim2.new(0, 12, 0, 52),
+            Size = UDim2.new(1, -24, 0, 18),
         })
-        self.refs.tickets = widgets.toggle(optionsBody, "Использовать тикеты", ctx.config.ui.useTickets, function(value)
+        self.refs.duration = widgets.statRow(farmCard, "Длительность игры", {
+            Position = UDim2.new(0, 12, 0, 74),
+            Size = UDim2.new(1, -24, 0, 18),
+        })
+        self.refs.coinsPerHour = widgets.statRow(farmCard, "Монет в час", {
+            Position = UDim2.new(0, 12, 0, 96),
+            Size = UDim2.new(1, -24, 0, 18),
+        })
+        self.refs.gemsPerHour = widgets.statRow(farmCard, "Гемов в час", {
+            Position = UDim2.new(0, 12, 0, 118),
+            Size = UDim2.new(1, -24, 0, 18),
+        })
+        self.refs.games = widgets.statRow(farmCard, "Игр за сессию", {
+            Position = UDim2.new(0, 12, 0, 140),
+            Size = UDim2.new(1, -24, 0, 18),
+        })
+        self.refs.session = widgets.statRow(farmCard, "Всего за сессию", {
+            Position = UDim2.new(0, 12, 0, 162),
+            Size = UDim2.new(1, -24, 0, 18),
+        })
+
+        -- НАСТРОЙКИ ФАРМА ------------------------------------------------------
+        local optionsCard = widgets.card(scroll, {
+            Size = UDim2.new(1, 0, 0, 222),
+            Position = UDim2.new(0, 0, 0, 404),
+        })
+        widgets.cardTitle(optionsCard, "НАСТРОЙКИ ФАРМА")
+
+        self.refs.tickets = widgets.toggle(optionsCard, "Использовать тикеты", ctx.config.ui.useTickets, function(value)
             ctx.config.ui.useTickets = value
             ctx.saveConfig()
             if not value then
-                -- Тикеты перестаём читать, чтобы не тратить вызовы ремутов.
-                ctx.state.setCurrency(nil, nil, nil, nil, nil)
                 ctx.state.ticketsKnown = false
             end
             ctx.refreshNow()
-            ctx.notify("Тикеты: " .. (value and "учитываются в фарме" or "не используются"), "warn")
+            ctx.notify("Тикеты: " .. (value and "учитываются" or "не используются"), "warn")
         end)
-        self.refs.autoPlay = widgets.toggle(optionsBody, "Авто-вход в матч из лобби", ctx.config.autoplay.enabled, function(value)
+        self.refs.tickets.Position = UDim2.new(0, 12, 0, 28)
+        self.refs.tickets.Size = UDim2.new(1, -24, 0, 34)
+
+        self.refs.autoPlay = widgets.toggle(optionsCard, "Авто-вход в матч из лобби", ctx.config.autoplay.enabled, function(value)
             ctx.config.autoplay.enabled = value
             ctx.saveConfig()
         end)
-        self.refs.autoAccept = widgets.toggle(optionsBody, "Авто-принятие заказа", ctx.config.autoplay.autoAcceptOrders, function(value)
+        self.refs.autoPlay.Position = UDim2.new(0, 12, 0, 66)
+        self.refs.autoPlay.Size = UDim2.new(1, -24, 0, 34)
+
+        self.refs.autoAccept = widgets.toggle(optionsCard, "Авто-принятие заказа", ctx.config.autoplay.autoAcceptOrders, function(value)
             ctx.config.autoplay.autoAcceptOrders = value
             ctx.saveConfig()
         end)
+        self.refs.autoAccept.Position = UDim2.new(0, 12, 0, 104)
+        self.refs.autoAccept.Size = UDim2.new(1, -24, 0, 34)
 
-        local buttons = widgets.frame(optionsBody, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 30),
-        })
-        local playNow = widgets.button(buttons, "Играть сейчас", {
+        local playNow = widgets.button(optionsCard, "Играть сейчас", {
             BackgroundColor3 = theme.accent,
-            Size = UDim2.new(0.5, -4, 1, 0),
+            Size = UDim2.new(0.5, -18, 0, 30),
+            Position = UDim2.new(0, 12, 0, 146),
+            TextSize = 11,
         })
         playNow.MouseButton1Click:Connect(function()
             local ok, reason = ctx.autoplay.tryPlay(true)
@@ -187,44 +192,54 @@ FarmTab.new = function(env)
                 ctx.notify("Не получилось: " .. tostring(reason), "error")
             end
         end)
-        local refresh = widgets.button(buttons, "Обновить баланс", {
+
+        local hideButton = widgets.button(optionsCard, "Свернуть в кнопку", {
             BackgroundColor3 = theme.panelAlt,
-            Size = UDim2.new(0.5, -4, 1, 0),
-            Position = UDim2.new(0.5, 4, 0, 0),
+            Size = UDim2.new(0.5, -18, 0, 30),
+            Position = UDim2.new(0.5, 6, 0, 146),
+            TextSize = 11,
         })
-        refresh.MouseButton1Click:Connect(function()
-            ctx.refreshNow()
-            ctx.notify("Баланс запрошен заново", "info")
+        hideButton.MouseButton1Click:Connect(function()
+            if ctx.minimizeWindow then
+                ctx.minimizeWindow()
+            end
         end)
 
-        widgets.label(optionsBody, "Тикеты: в TDS это отдельная валюта. Пока переключатель включён, хаб читает и показывает тикеты. Выключи, если тикеты в игре не нужны — тогда хаб их не запрашивает.", {
-            Size = UDim2.new(1, 0, 0, 40),
+        widgets.label(optionsCard, "Тикеты — отдельная валюта TDS. Пока переключатель включён, хаб их читает и показывает; выключи, чтобы не тратить запросы к игре.", {
+            Size = UDim2.new(1, -24, 0, 26),
+            Position = UDim2.new(0, 12, 0, 184),
             TextWrapped = true,
             TextColor3 = theme.muted,
-            TextSize = 10,
+            TextSize = 9,
         })
 
+        scroll.CanvasSize = UDim2.new(0, 0, 0, 636)
         return scroll
     end
 
     function self.update(state, tracker)
-        local snap = state.snapshot and state:snapshot() or state
         local refs = self.refs
+        if not refs.coins then
+            return
+        end
+        local snap = state.snapshot and state:snapshot() or state
         refs.coins.Text = snap.coinsKnown and Util.groupNumber(snap.coins) or "—"
         refs.gems.Text = snap.gemsKnown and Util.groupNumber(snap.gems) or "—"
         refs.coinsCap.Text = "монеты · " .. (snap.coinsKnown and Util.shortNumber(snap.coins) or "?")
         refs.gemsCap.Text = "гемы · " .. (snap.gemsKnown and Util.shortNumber(snap.gems) or "?")
-        if refs.ticketsRow then
-            local useTickets = self.ctx and self.ctx.config.ui.useTickets
-            refs.ticketsRow.Visible = useTickets == true
-        end
-        if refs.ticketsValue then
-            refs.ticketsValue.Text = snap.ticketsKnown and Util.groupNumber(snap.tickets) or "—"
-            refs.ticketsCap.Text = snap.ticketsKnown and ("тикеты · " .. Util.shortNumber(snap.tickets)) or "тикеты · нет данных"
-        end
-        refs.balanceChip.Text = snap.placeKind == "game" and "матч" or (snap.placeKind == "lobby" and "лобби" or "место ?")
+
+        local useTickets = self.ctx and self.ctx.config.ui.useTickets
+        refs.ticketsRow.Visible = useTickets == true
+        refs.ticketsValue.Text = snap.ticketsKnown and Util.groupNumber(snap.tickets) or "—"
+        refs.ticketsCap.Text = snap.ticketsKnown
+            and ("тикеты · " .. Util.shortNumber(snap.tickets))
+            or "тикеты · нет данных"
+
+        refs.balanceChip.Text = snap.placeKind == "game" and "в матче"
+            or (snap.placeKind == "lobby" and "в лобби" or "место ?")
         refs.balanceChip.setColor(snap.placeKind == "game" and theme.greenDark
             or (snap.placeKind == "lobby" and Color3.fromRGB(90, 70, 20) or theme.panelAlt))
+        refs.source.Text = "источник: " .. tostring(snap.currencySource or "—")
 
         local stats = tracker.stats()
         local last = stats.lastGame
@@ -233,13 +248,15 @@ FarmTab.new = function(env)
         local duration = stats.inGame and stats.elapsed or (last and last.duration or 0)
         refs.lastCoins.setValue(Util.shortNumber(coins), coins > 0 and theme.green or theme.text)
         refs.lastGems.setValue(Util.shortNumber(gems), gems > 0 and theme.green or theme.text)
-        refs.duration.setValue(stats.inGame and (Util.formatDuration(duration) .. " · идёт") or Util.formatDuration(duration))
+        refs.duration.setValue(stats.inGame
+            and (Util.formatDuration(duration) .. " · идёт")
+            or Util.formatDuration(duration))
         refs.coinsPerHour.setValue(Util.shortNumber(stats.perHourCoins))
         refs.gemsPerHour.setValue(Util.shortNumber(stats.perHourGems))
         refs.games.setValue(tostring(stats.gamesTotal))
         refs.session.setValue(Util.shortNumber(stats.coinsTotal) .. " / " .. Util.shortNumber(stats.gemsTotal))
-        if refs.tickets.setValue and not refs.tickets.__synced then
-            refs.tickets.setValue(self.ctx and self.ctx.config.ui.useTickets)
+        if refs.tickets.setValue then
+            refs.tickets.setValue(useTickets)
         end
     end
 

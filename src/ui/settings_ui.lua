@@ -1,76 +1,75 @@
 -- Раздел «Настройки»: источники валюты под конкретную игру, горячая клавиша,
--- прозрачность, прочее. Всё сохраняется в конфиг.
+-- поведение окна, диагностика. Всё сохраняется в конфиг.
 local SettingsUI = {}
 
 SettingsUI.new = function(env)
     env = env or {}
     local theme = env.theme
     local widgets = env.widgets
+    local Util = env.util
 
     local self = { refs = {} }
-
-    local function inputRow(parent, labelText, value, onCommit, hintText)
-        local holder = widgets.frame(parent, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 46),
-        })
-        widgets.label(holder, labelText, {
-            Size = UDim2.new(1, 0, 0, 14),
-            TextColor3 = theme.muted,
-            TextSize = 11,
-        })
-        local box = widgets.textBox(holder, "", {
-            Size = UDim2.new(1, 0, 0, 28),
-            Position = UDim2.new(0, 0, 0, 16),
-            Text = tostring(value or ""),
-        })
-        box.FocusLost:Connect(function()
-            onCommit(box.Text)
-        end)
-        if hintText then
-            box.PlaceholderText = hintText
-        end
-        return box
-    end
 
     function self.build(parent, ctx)
         self.ctx = ctx
         local scroll = widgets.scroll(parent, {
             Size = UDim2.new(1, 0, 1, 0),
         })
+        self.refs.scroll = scroll
 
-        -- Внешний вид ---------------------------------------------------------
-        local look = widgets.card(scroll)
-        widgets.vlist(look, 6)
-        look.LayoutOrder = 1
-        widgets.label(look, "ИНТЕРФЕЙС", {
-            LayoutOrder = 1,
-            Size = UDim2.new(1, 0, 0, 18),
-            TextColor3 = theme.muted,
-            TextSize = 11,
-            Font = theme.fontBold,
+        local function toggle(labelText, initial, onChange, y)
+            local row = widgets.toggle(scroll, labelText, initial, onChange)
+            row.Position = UDim2.new(0, 12, 0, y)
+            row.Size = UDim2.new(1, -24, 0, 34)
+            return row
+        end
+
+        local function cardTitle(text, y)
+            return widgets.label(scroll, text, {
+                Size = UDim2.new(1, -24, 0, 14),
+                Position = UDim2.new(0, 12, 0, y),
+                TextColor3 = theme.accent,
+                TextSize = 10,
+                Font = theme.fontBold,
+            })
+        end
+
+        -- ИНТЕРФЕЙС ------------------------------------------------------------
+        local lookCard = widgets.card(scroll, {
+            Size = UDim2.new(1, 0, 0, 168),
+            Position = UDim2.new(0, 0, 0, 0),
         })
-        local lookBody = widgets.frame(look, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 0),
-            AutomaticSize = Enum.AutomaticSize.Y,
-            LayoutOrder = 2,
-        })
-        widgets.create("UIListLayout", {
-            Padding = UDim.new(0, 6),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            Parent = lookBody,
-        })
-        self.refs.showHud = widgets.toggle(lookBody, "Показывать мини-меню на экране", true, function(value)
-            ctx.setHudVisible(value)
-        end)
-        self.refs.notifications = widgets.toggle(lookBody, "Уведомления", ctx.config.ui.notifications, function(value)
+        cardTitle("ИНТЕРФЕЙС", 8)
+        self.refs.showHud = widgets.toggle(lookCard, "Показывать мини-меню на экране",
+            ctx.config.ui.showHud ~= false, function(value)
+                ctx.config.ui.showHud = value
+                ctx.saveConfig()
+                ctx.setHudVisible(value)
+            end)
+        self.refs.showHud.Position = UDim2.new(0, 12, 0, 26)
+        self.refs.showHud.Size = UDim2.new(1, -24, 0, 34)
+
+        self.refs.notifications = widgets.toggle(lookCard, "Уведомления", ctx.config.ui.notifications, function(value)
             ctx.config.ui.notifications = value
-            ctx.notify.setEnabled(value)
             ctx.saveConfig()
+            ctx.notifySetEnabled(value)
         end)
-        inputRow(lookBody, "Горячая клавиша окна", ctx.config.ui.toggleKey, function(text)
-            local key = text:gsub("%s", "")
+        self.refs.notifications.Position = UDim2.new(0, 12, 0, 64)
+        self.refs.notifications.Size = UDim2.new(1, -24, 0, 34)
+
+        widgets.label(lookCard, "Горячая клавиша окна", {
+            Size = UDim2.new(1, -24, 0, 12),
+            Position = UDim2.new(0, 12, 0, 106),
+            TextColor3 = theme.muted,
+            TextSize = 10,
+        })
+        self.refs.hotkey = widgets.textBox(lookCard, "RightShift", {
+            Size = UDim2.new(0.5, -18, 0, 26),
+            Position = UDim2.new(0, 12, 0, 120),
+            Text = ctx.config.ui.toggleKey,
+        })
+        self.refs.hotkey.FocusLost:Connect(function()
+            local key = self.refs.hotkey.Text:gsub("%s", "")
             if key == "" then
                 return
             end
@@ -78,82 +77,51 @@ SettingsUI.new = function(env)
             ctx.saveConfig()
             ctx.applyHotkey()
             ctx.notify("Клавиша: " .. key, "info")
-        end, "RightShift")
-
-        -- Валюта ---------------------------------------------------------------
-        local currency = widgets.card(scroll)
-        widgets.vlist(currency, 6)
-        currency.LayoutOrder = 2
-        widgets.label(currency, "ВАЛЮТА (ВАЖНО ДЛЯ ТВОЕЙ ИГРЫ)", {
-            LayoutOrder = 1,
-            Size = UDim2.new(1, 0, 0, 18),
-            TextColor3 = theme.yellow,
-            TextSize = 11,
-            Font = theme.fontBold,
-        })
-        local currencyBody = widgets.frame(currency, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 0),
-            AutomaticSize = Enum.AutomaticSize.Y,
-            LayoutOrder = 2,
-        })
-        widgets.create("UIListLayout", {
-            Padding = UDim.new(0, 6),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            Parent = currencyBody,
-        })
-        widgets.label(currencyBody, "Хаб не угадывает внутренние имена игры. Впиши путь к балансу (например «leaderstats/Coins» или имя RemoteEvent «GetCoins»). Пока пути не заданы, работает только распознавание чисел на HUD.", {
-            Size = UDim2.new(1, 0, 0, 44),
-            TextWrapped = true,
+        end)
+        local hideNow = widgets.button(lookCard, "Свернуть в кнопку", {
+            BackgroundColor3 = theme.panelAlt,
+            Size = UDim2.new(0.5, -18, 0, 26),
+            Position = UDim2.new(0.5, 6, 0, 120),
             TextSize = 10,
-            TextColor3 = theme.muted,
         })
-        self.refs.remoteCoins = inputRow(currencyBody, "RemoteEvent/RemoteFunction для монет", ctx.config.currency.remotes.coins, function(text)
-            ctx.config.currency.remotes.coins = text
-            ctx.saveConfig()
-            ctx.notify("Источник монет: " .. text, "info")
-        end, "GetCoins")
-        self.refs.remoteGems = inputRow(currencyBody, "RemoteEvent/RemoteFunction для гемов", ctx.config.currency.remotes.gems, function(text)
-            ctx.config.currency.remotes.gems = text
-            ctx.saveConfig()
-            ctx.notify("Источник гемов: " .. text, "info")
-        end, "GetGems")
-        self.refs.remoteTickets = inputRow(currencyBody, "RemoteEvent/RemoteFunction для тикетов", ctx.config.currency.remotes.tickets, function(text)
-            ctx.config.currency.remotes.tickets = text
-            ctx.saveConfig()
-        end, "GetTickets")
-        self.refs.leaderCoins = inputRow(currencyBody, "Путь к монетам у игрока", ctx.config.currency.leaderstats.coins, function(text)
-            ctx.config.currency.leaderstats.coins = text
-            ctx.saveConfig()
-        end, "leaderstats/Coins")
-        self.refs.leaderGems = inputRow(currencyBody, "Путь к гемам у игрока", ctx.config.currency.leaderstats.gems, function(text)
-            ctx.config.currency.leaderstats.gems = text
-            ctx.saveConfig()
-        end, "leaderstats/Gems")
-        self.refs.uiCoins = inputRow(currencyBody, "Слово для поиска монет на HUD", ctx.config.currency.ui.coins, function(text)
-            ctx.config.currency.ui.coins = text
-            ctx.saveConfig()
-        end, "coins")
-        self.refs.uiGems = inputRow(currencyBody, "Слово для поиска гемов на HUD", ctx.config.currency.ui.gems, function(text)
-            ctx.config.currency.ui.gems = text
-            ctx.saveConfig()
-        end, "gems")
-        self.refs.uiTickets = inputRow(currencyBody, "Слово для поиска тикетов на HUD", ctx.config.currency.ui.tickets, function(text)
-            ctx.config.currency.ui.tickets = text
-            ctx.saveConfig()
-        end, "tickets")
+        hideNow.MouseButton1Click:Connect(function()
+            if ctx.minimizeWindow then
+                ctx.minimizeWindow()
+            end
+        end)
 
-        local scanButton = widgets.button(currencyBody, "Найти баланс автоматически (диагностика)", {
-            BackgroundColor3 = theme.greenDark,
-            Size = UDim2.new(1, 0, 0, 28),
-            TextSize = 11,
+        -- ВАЛЮТА --------------------------------------------------------------
+        local currencyCard = widgets.card(scroll, {
+            Size = UDim2.new(1, 0, 0, 440),
+            Position = UDim2.new(0, 0, 0, 178),
+        })
+        cardTitle("ВАЛЮТА", 8)
+        widgets.label(currencyCard, "Хаб не угадывает внутренние имена игры: пути берутся отсюда. Нажми «Найти баланс автоматически» — диагностика покажет найденные числа и ремуты.", {
+            Size = UDim2.new(1, -24, 0, 26),
+            Position = UDim2.new(0, 12, 0, 24),
+            TextWrapped = true,
+            TextColor3 = theme.muted,
+            TextSize = 9,
+        })
+
+        local scanButton = widgets.button(currencyCard, "Найти баланс автоматически", {
+            BackgroundColor3 = Color3.fromRGB(28, 88, 52),
+            Size = UDim2.new(1, -24, 0, 26),
+            Position = UDim2.new(0, 12, 0, 54),
+            TextSize = 10,
         })
         scanButton.MouseButton1Click:Connect(function()
-            local scan = ctx.api.scan()
+            local ok, scan = pcall(function()
+                return ctx.api.scan()
+            end)
+            if not ok or not scan then
+                ctx.notify("Диагностика не удалась", "error")
+                return
+            end
             local lines = {}
             for index, item in ipairs(scan.numbers) do
                 if index <= 8 then
-                    lines[#lines + 1] = string.format("%s = %s", item.path, ctx.util.shortNumber(item.value))
+                    lines[#lines + 1] = string.format("%s = %s", item.path, Util.shortNumber(item.value))
                 end
             end
             for index, item in ipairs(scan.remotes) do
@@ -173,98 +141,166 @@ SettingsUI.new = function(env)
             self.showScan(ctx, scan, lines)
         end)
 
-        local currencyButtons = widgets.frame(currencyBody, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 30),
+        local function fieldOnCard(caption, x, y, width, placeholder, value, onCommit)
+            widgets.label(currencyCard, caption, {
+                Size = UDim2.new(width, -24, 0, 12),
+                Position = UDim2.new(0, x, 0, y),
+                TextColor3 = theme.muted,
+                TextSize = 9,
+            })
+            local field = widgets.textBox(currencyCard, placeholder, {
+                Size = UDim2.new(width, -20, 0, 24),
+                Position = UDim2.new(0, x, 0, y + 13),
+                Text = value or "",
+            })
+            field.FocusLost:Connect(function()
+                onCommit(field.Text)
+            end)
+            return field
+        end
+
+        local c = ctx.config.currency
+        widgets.label(currencyCard, "РЕМУТЫ / ФУНКЦИИ", {
+            Size = UDim2.new(0.5, -20, 0, 12),
+            Position = UDim2.new(0, 12, 0, 88),
+            TextColor3 = theme.accent,
+            TextSize = 9,
+            Font = theme.fontBold,
         })
-        local testButton = widgets.button(currencyButtons, "Проверить источники", {
+        widgets.label(currencyCard, "ПАПКИ ИГРОКА / HUD", {
+            Size = UDim2.new(0.5, -20, 0, 12),
+            Position = UDim2.new(0.5, 10, 0, 88),
+            TextColor3 = theme.accent,
+            TextSize = 9,
+            Font = theme.fontBold,
+        })
+        fieldOnCard("Монеты", 12, 102, 0.5, "GetCoins", c.remotes.coins, function(text)
+            c.remotes.coins = text
+            ctx.saveConfig()
+            ctx.refreshNow()
+        end)
+        fieldOnCard("Гемы", 12, 142, 0.5, "GetGems", c.remotes.gems, function(text)
+            c.remotes.gems = text
+            ctx.saveConfig()
+            ctx.refreshNow()
+        end)
+        fieldOnCard("Тикеты", 12, 182, 0.5, "GetTickets", c.remotes.tickets, function(text)
+            c.remotes.tickets = text
+            ctx.saveConfig()
+            ctx.refreshNow()
+        end)
+        fieldOnCard("Монеты (папка)", 12, 222, 0.5, "leaderstats/Coins", c.leaderstats.coins, function(text)
+            c.leaderstats.coins = text
+            ctx.saveConfig()
+            ctx.refreshNow()
+        end)
+        fieldOnCard("Гемы (папка)", 12, 262, 0.5, "leaderstats/Gems", c.leaderstats.gems, function(text)
+            c.leaderstats.gems = text
+            ctx.saveConfig()
+            ctx.refreshNow()
+        end)
+        fieldOnCard("Тикеты (папка)", 12, 302, 0.5, "leaderstats/Tickets", c.leaderstats.tickets, function(text)
+            c.leaderstats.tickets = text
+            ctx.saveConfig()
+            ctx.refreshNow()
+        end)
+        fieldOnCard("Слово на HUD: монеты", 0.5, 102, 0.5, "coins", c.ui.coins, function(text)
+            c.ui.coins = text
+            ctx.saveConfig()
+            ctx.refreshNow()
+        end)
+        fieldOnCard("Слово на HUD: гемы", 0.5, 142, 0.5, "gems", c.ui.gems, function(text)
+            c.ui.gems = text
+            ctx.saveConfig()
+            ctx.refreshNow()
+        end)
+        fieldOnCard("Слово на HUD: тикеты", 0.5, 182, 0.5, "tickets", c.ui.tickets, function(text)
+            c.ui.tickets = text
+            ctx.saveConfig()
+            ctx.refreshNow()
+        end)
+
+        local testButton = widgets.button(currencyCard, "Проверить источники", {
             BackgroundColor3 = theme.accent,
-            Size = UDim2.new(0.5, -4, 1, 0),
-            TextSize = 11,
+            Size = UDim2.new(0.5, -18, 0, 28),
+            Position = UDim2.new(0, 12, 0, 330),
+            TextSize = 10,
         })
         testButton.MouseButton1Click:Connect(function()
             local coins, gems, source, _, tickets = ctx.api.readBalance()
             if coins == nil and gems == nil and tickets == nil then
-                ctx.notify("Баланс не найден. Проверь пути/ремуты.", "error")
+                ctx.notify("Баланс не найден. Проверь пути и ремуты.", "error")
             else
-                ctx.notify(string.format("Источник %s: %s ● / %s ◆ / %s ▲", tostring(source),
-                    ctx.util.shortNumber(coins or 0), ctx.util.shortNumber(gems or 0),
-                    ctx.util.shortNumber(tickets or 0)), "success")
+                ctx.notify(string.format("%s: %s ● / %s ◆ / %s ▲", tostring(source),
+                    Util.shortNumber(coins or 0), Util.shortNumber(gems or 0),
+                    Util.shortNumber(tickets or 0)), "success")
             end
         end)
-        local reloadButton = widgets.button(currencyButtons, "Сохранить в файл", {
+        local saveButton = widgets.button(currencyCard, "Сохранить конфиг", {
             BackgroundColor3 = theme.panelAlt,
-            Size = UDim2.new(0.5, -4, 1, 0),
-            Position = UDim2.new(0.5, 4, 0, 0),
-            TextSize = 11,
+            Size = UDim2.new(0.5, -18, 0, 28),
+            Position = UDim2.new(0.5, 6, 0, 330),
+            TextSize = 10,
         })
-        reloadButton.MouseButton1Click:Connect(function()
+        saveButton.MouseButton1Click:Connect(function()
             ctx.saveConfig(true)
             ctx.notify("Конфиг сохранён", "success")
         end)
+        widgets.label(currencyCard, "Если ремут возвращает таблицу, хаб возьмёт из неё поле coins/gems/tickets. Пока путь не указан, работает распознавание чисел на HUD игры.", {
+            Size = UDim2.new(1, -24, 0, 26),
+            Position = UDim2.new(0, 12, 0, 366),
+            TextWrapped = true,
+            TextColor3 = theme.muted,
+            TextSize = 9,
+        })
 
-        -- Место / телепорт -----------------------------------------------------
-        local place = widgets.card(scroll)
-        widgets.vlist(place, 6)
-        place.LayoutOrder = 3
-        widgets.label(place, "АВТО-ЗАГРУЗКА ХАБА", {
-            LayoutOrder = 1,
-            Size = UDim2.new(1, 0, 0, 18),
-            TextColor3 = theme.muted,
-            TextSize = 11,
-            Font = theme.fontBold,
+        -- АВТО-ЗАГРУЗКА -------------------------------------------------------
+        local placeCard = widgets.card(scroll, {
+            Size = UDim2.new(1, 0, 0, 258),
+            Position = UDim2.new(0, 0, 0, 628),
         })
-        local placeBody = widgets.frame(place, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 0),
-            AutomaticSize = Enum.AutomaticSize.Y,
-            LayoutOrder = 2,
-        })
-        widgets.create("UIListLayout", {
-            Padding = UDim.new(0, 6),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            Parent = placeBody,
-        })
-        self.refs.autoReload = widgets.toggle(placeBody, "Поднимать хаб после телепорта автоматически", ctx.config.places.autoReload ~= false, function(value)
-            ctx.config.places.autoReload = value
-            ctx.saveConfig()
-            if value then
-                local ok, reason = ctx.teleport.registerQueueOnTeleport()
-                if not ok then
-                    ctx.notify("queue_on_teleport: " .. tostring(reason), "warn")
+        cardTitle("АВТО-ЗАГРУЗКА И МЕСТО", 8)
+        local autoReload = widgets.toggle(placeCard, "Поднимать хаб после телепорта",
+            ctx.config.places.autoReload ~= false, function(value)
+                ctx.config.places.autoReload = value
+                ctx.saveConfig()
+                if value then
+                    local ok, reason = ctx.teleport.registerQueueOnTeleport()
+                    if not ok then
+                        ctx.notify("queue_on_teleport: " .. tostring(reason), "warn")
+                    end
                 end
-            end
-        end)
-        self.refs.queueOnTeleport = widgets.toggle(placeBody, "queue_on_teleport (если поддерживается)", true, function(value)
-            if value then
-                local ok, reason = ctx.teleport.registerQueueOnTeleport()
-                if not ok then
-                    ctx.notify("Не вышло: " .. tostring(reason), "error")
-                end
-            end
-        end)
-        self.refs.autoPlay = widgets.toggle(placeBody, "Авто-вход в матч из лобби", ctx.config.places.autoPlay, function(value)
-            ctx.config.places.autoPlay = value
-            ctx.config.autoplay.enabled = value
-            ctx.saveConfig()
-        end)
-        local modes = { { id = "auto", label = "авто" }, { id = "game", label = "всегда матч" }, { id = "lobby", label = "всегда лобби" } }
-        local modeRow = widgets.frame(placeBody, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 46),
-        })
-        widgets.label(modeRow, "Определение места", {
-            Size = UDim2.new(1, 0, 0, 14),
+            end)
+        autoReload.Position = UDim2.new(0, 12, 0, 26)
+        autoReload.Size = UDim2.new(1, -24, 0, 34)
+
+        local autoPlay = widgets.toggle(placeCard, "Авто-вход в матч из лобби",
+            ctx.config.places.autoPlay, function(value)
+                ctx.config.places.autoPlay = value
+                ctx.config.autoplay.enabled = value
+                ctx.saveConfig()
+            end)
+        autoPlay.Position = UDim2.new(0, 12, 0, 64)
+        autoPlay.Size = UDim2.new(1, -24, 0, 34)
+
+        widgets.label(placeCard, "Определение места", {
+            Size = UDim2.new(1, -24, 0, 12),
+            Position = UDim2.new(0, 12, 0, 104),
             TextColor3 = theme.muted,
-            TextSize = 11,
+            TextSize = 9,
         })
+        local modes = {
+            { id = "auto", label = "авто" },
+            { id = "game", label = "всегда матч" },
+            { id = "lobby", label = "всегда лобби" },
+        }
         local modeButtons = {}
         for index, mode in ipairs(modes) do
-            local button = widgets.button(modeRow, mode.label, {
+            local button = widgets.button(placeCard, mode.label, {
                 BackgroundColor3 = (ctx.config.places.forceMode == mode.id) and theme.accent or theme.panelAlt,
-                Size = UDim2.new(1 / 3, -4, 0, 26),
-                Position = UDim2.new((index - 1) / 3, 0, 0, 18),
-                TextSize = 10,
+                Size = UDim2.new(1 / 3, -10, 0, 24),
+                Position = UDim2.new((index - 1) / 3, 12, 0, 118),
+                TextSize = 9,
             })
             button.MouseButton1Click:Connect(function()
                 ctx.config.places.forceMode = mode.id
@@ -278,9 +314,21 @@ SettingsUI.new = function(env)
             end)
             modeButtons[mode.id] = button
         end
-        self.refs.playButtons = inputRow(placeBody, "Имена кнопок «играть» (через запятую)", table.concat(ctx.config.places.playButtonNames, ","), function(text)
+
+        widgets.label(placeCard, "Имена кнопок «играть» (через запятую)", {
+            Size = UDim2.new(1, -24, 0, 12),
+            Position = UDim2.new(0, 12, 0, 150),
+            TextColor3 = theme.muted,
+            TextSize = 9,
+        })
+        local playButtons = widgets.textBox(placeCard, "Play,Solo,Start", {
+            Size = UDim2.new(1, -24, 0, 24),
+            Position = UDim2.new(0, 12, 0, 163),
+            Text = table.concat(ctx.config.places.playButtonNames or {}, ","),
+        })
+        playButtons.FocusLost:Connect(function()
             local names = {}
-            for piece in tostring(text):gmatch("[^,]+") do
+            for piece in tostring(playButtons.Text):gmatch("[^,]+") do
                 local name = piece:gsub("^%s+", ""):gsub("%s+$", "")
                 if name ~= "" then
                     names[#names + 1] = name
@@ -290,78 +338,70 @@ SettingsUI.new = function(env)
                 ctx.config.places.playButtonNames = names
                 ctx.saveConfig()
             end
-        end, "Play,Solo")
-
-        -- Данные ---------------------------------------------------------------
-        local data = widgets.card(scroll)
-        widgets.vlist(data, 6)
-        data.LayoutOrder = 4
-        widgets.label(data, "ДАННЫЕ", {
-            LayoutOrder = 1,
-            Size = UDim2.new(1, 0, 0, 18),
-            TextColor3 = theme.muted,
-            TextSize = 11,
-            Font = theme.fontBold,
-        })
-        local dataBody = widgets.frame(data, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 0),
-            AutomaticSize = Enum.AutomaticSize.Y,
-            LayoutOrder = 2,
-        })
-        widgets.create("UIListLayout", {
-            Padding = UDim.new(0, 6),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            Parent = dataBody,
-        })
-        self.refs.accountRow = widgets.label(dataBody, "аккаунт: —", {
-            Size = UDim2.new(1, 0, 0, 16),
-            TextSize = 11,
-            TextColor3 = theme.muted,
-        })
-        self.refs.storageRow = widgets.label(dataBody, "файл: —", {
-            Size = UDim2.new(1, 0, 0, 16),
-            TextSize = 11,
-            TextColor3 = theme.muted,
+        end)
+        widgets.label(placeCard, "Если хаб не поднимается сам — экзекьютор не поддерживает queue_on_teleport: запусти скрипт заново после перехода в матч.", {
+            Size = UDim2.new(1, -24, 0, 26),
+            Position = UDim2.new(0, 12, 0, 194),
             TextWrapped = true,
+            TextColor3 = theme.muted,
+            TextSize = 9,
         })
-        local storageButtons = widgets.frame(dataBody, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 30),
+
+        -- ДАННЫЕ --------------------------------------------------------------
+        local dataCard = widgets.card(scroll, {
+            Size = UDim2.new(1, 0, 0, 132),
+            Position = UDim2.new(0, 0, 0, 896),
         })
-        local saveOrders = widgets.button(storageButtons, "Сохранить заказы", {
+        cardTitle("ДАННЫЕ", 8)
+        self.refs.accountRow = widgets.label(dataCard, "аккаунт: —", {
+            Size = UDim2.new(1, -24, 0, 14),
+            Position = UDim2.new(0, 12, 0, 26),
+            TextSize = 10,
+            TextColor3 = theme.muted,
+        })
+        self.refs.storageRow = widgets.label(dataCard, "файл: —", {
+            Size = UDim2.new(1, -24, 0, 14),
+            Position = UDim2.new(0, 12, 0, 42),
+            TextSize = 10,
+            TextColor3 = theme.muted,
+        })
+        local saveOrders = widgets.button(dataCard, "Сохранить заказы", {
             BackgroundColor3 = theme.accent,
-            Size = UDim2.new(0.5, -4, 1, 0),
-            TextSize = 11,
+            Size = UDim2.new(0.5, -18, 0, 26),
+            Position = UDim2.new(0, 12, 0, 60),
+            TextSize = 10,
         })
         saveOrders.MouseButton1Click:Connect(function()
             ctx.persistOrders()
             ctx.notify("Заказы сохранены", "success")
         end)
-        local resetStats = widgets.button(storageButtons, "Сбросить статистику", {
+        local resetStats = widgets.button(dataCard, "Сбросить статистику", {
             BackgroundColor3 = theme.panelAlt,
-            Size = UDim2.new(0.5, -4, 1, 0),
-            Position = UDim2.new(0.5, 4, 0, 0),
-            TextSize = 11,
+            Size = UDim2.new(0.5, -18, 0, 26),
+            Position = UDim2.new(0.5, 6, 0, 60),
+            TextSize = 10,
         })
         resetStats.MouseButton1Click:Connect(function()
             ctx.tracker.resetAll()
             ctx.notify("Статистика сброшена", "info")
             ctx.refreshAll()
         end)
-        widgets.label(dataBody, "Заказы хранятся по аккаунту (по UserId) в файле экзекьютора и переживают перезапуск Roblox и смену аккаунта. Если в файл писать нельзя — заказы живут до закрытия клиента.", {
-            Size = UDim2.new(1, 0, 0, 44),
+        widgets.label(dataCard, "Заказы хранятся по аккаунту (UserId) и переживают перезапуск Roblox и смену аккаунта.", {
+            Size = UDim2.new(1, -24, 0, 24),
+            Position = UDim2.new(0, 12, 0, 94),
             TextWrapped = true,
-            TextSize = 10,
             TextColor3 = theme.muted,
+            TextSize = 9,
         })
 
+        scroll.CanvasSize = UDim2.new(0, 0, 0, 1040)
         return scroll
     end
 
-    -- Показываем найденные варианты отдельным окном со списком.
+    -- Окно со списком найденных источников валюты.
     function self.showScan(ctx, scan, lines)
-        local gui = ctx.api.localPlayer() and ctx.api.resolvePath(ctx.api.localPlayer(), "PlayerGui")
+        local player = ctx.api.localPlayer()
+        local gui = player and ctx.api.resolvePath(player, "PlayerGui")
         if not gui then
             return
         end
@@ -377,45 +417,47 @@ SettingsUI.new = function(env)
         })
         local frame = widgets.frame(screen, {
             BackgroundColor3 = theme.panel,
-            Size = UDim2.new(0, 420, 0, 320),
-            Position = UDim2.new(0.5, -210, 0.5, -160),
+            Size = UDim2.new(0, 430, 0, 330),
+            Position = UDim2.new(0.5, -215, 0.5, -165),
         })
         widgets.corner(frame, theme.radius)
         widgets.stroke(frame, theme.accent, 1)
         widgets.label(frame, "НАЙДЕННЫЕ ИСТОЧНИКИ", {
-            Size = UDim2.new(1, -60, 0, 24),
-            Position = UDim2.new(0, 12, 0, 10),
+            Size = UDim2.new(1, -60, 0, 22),
+            Position = UDim2.new(0, 12, 0, 8),
             TextColor3 = theme.accent,
             Font = theme.fontBold,
-            TextSize = 12,
+            TextSize = 11,
         })
         local close = widgets.button(frame, "✕", {
             BackgroundColor3 = theme.panelAlt,
-            Size = UDim2.new(0, 24, 0, 24),
-            Position = UDim2.new(1, -34, 0, 8),
-            TextSize = 12,
+            Size = UDim2.new(0, 24, 0, 22),
+            Position = UDim2.new(1, -36, 0, 8),
+            TextSize = 11,
         })
         close.MouseButton1Click:Connect(function()
             screen:Destroy()
         end)
+
         local scroll = widgets.scroll(frame, {
-            Size = UDim2.new(1, -20, 1, -80),
-            Position = UDim2.new(0, 10, 0, 38),
+            Size = UDim2.new(1, -20, 1, -84),
+            Position = UDim2.new(0, 10, 0, 36),
         })
         for index, line in ipairs(lines) do
             widgets.label(scroll, line, {
-                Size = UDim2.new(1, 0, 0, 18),
-                LayoutOrder = index,
-                TextSize = 11,
+                Size = UDim2.new(1, -10, 0, 18),
+                Position = UDim2.new(0, 0, 0, (index - 1) * 19),
+                TextSize = 10,
                 TextColor3 = theme.text,
-                TextWrapped = true,
             })
         end
+        scroll.CanvasSize = UDim2.new(0, 0, 0, #lines * 19 + 4)
+
         local auto = widgets.button(frame, "Подставить автоматически", {
             BackgroundColor3 = theme.accent,
             Size = UDim2.new(0.5, -16, 0, 28),
-            Position = UDim2.new(0, 10, 1, -38),
-            TextSize = 11,
+            Position = UDim2.new(0, 10, 1, -40),
+            TextSize = 10,
         })
         auto.MouseButton1Click:Connect(function()
             local changed = ctx.api.autoconfigure(scan)
@@ -425,19 +467,20 @@ SettingsUI.new = function(env)
                 count = count + 1
             end
             if count == 0 then
-                ctx.notify("Не понял, какой источник использовать — выбери путь из списка", "warn")
+                ctx.notify("Не понял, что подставить — впиши путь вручную", "warn")
             else
                 ctx.notify(string.format("Подставлено источников: %d", count), "success")
             end
+            ctx.refreshNow()
             screen:Destroy()
         end)
-        local copyHint = widgets.button(frame, "Скопировать список в буфер", {
+        local copyButton = widgets.button(frame, "Скопировать список", {
             BackgroundColor3 = theme.panelAlt,
             Size = UDim2.new(0.5, -16, 0, 28),
-            Position = UDim2.new(0.5, 6, 1, -38),
-            TextSize = 11,
+            Position = UDim2.new(0.5, 6, 1, -40),
+            TextSize = 10,
         })
-        copyHint.MouseButton1Click:Connect(function()
+        copyButton.MouseButton1Click:Connect(function()
             local text = table.concat(lines, "\n")
             if type(setclipboard) == "function" then
                 pcall(setclipboard, text)
@@ -452,7 +495,8 @@ SettingsUI.new = function(env)
     function self.update(state, ctx)
         if self.refs.accountRow then
             local snap = state.snapshot and state:snapshot() or state
-            self.refs.accountRow.Text = string.format("аккаунт: %s (UserId %s)", tostring(snap.accountName), tostring(snap.accountId))
+            self.refs.accountRow.Text = string.format("аккаунт: %s (UserId %s)",
+                tostring(snap.accountName), tostring(snap.accountId))
         end
         if self.refs.storageRow and ctx and ctx.store then
             self.refs.storageRow.Text = "файл: " .. ctx.store.key()

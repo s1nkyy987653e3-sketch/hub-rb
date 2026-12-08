@@ -1,4 +1,8 @@
 -- Создание элементов интерфейса (без внешних библиотек, чтобы файл был один).
+--
+-- Раскладка намеренно «ручная»: позиции и высоты задаются явно, без
+-- AutomaticSize. В игре AutomaticSize на nested-фреймах ведёт себя непредсказуемо
+-- (карточки схлопывались в ноль), а фиксированные размеры работают всегда.
 local Widgets = {}
 
 Widgets.new = function(env)
@@ -94,7 +98,7 @@ Widgets.new = function(env)
 
     function self.button(parent, text, props)
         local options = {
-            BackgroundColor3 = theme.caption or theme.panelAlt,
+            BackgroundColor3 = theme.panelAlt,
             AutoButtonColor = false,
             Font = theme.fontBold,
             TextSize = 13,
@@ -108,15 +112,18 @@ Widgets.new = function(env)
         end
         local button = self.create("TextButton", options)
         if button then
-            self.corner(button, props and props.CornerRadius or theme.radiusSmall)
+            self.corner(button, theme.radiusSmall)
             local baseColor = button.BackgroundColor3
+            local function lighten(amount)
+                return Color3.fromRGB(
+                    math.min(255, math.floor(baseColor.R * 255 + amount)),
+                    math.min(255, math.floor(baseColor.G * 255 + amount)),
+                    math.min(255, math.floor(baseColor.B * 255 + amount))
+                )
+            end
             button.MouseEnter:Connect(function()
                 pcall(function()
-                    button.BackgroundColor3 = Color3.fromRGB(
-                        math.min(255, baseColor.R * 255 + 22),
-                        math.min(255, baseColor.G * 255 + 22),
-                        math.min(255, baseColor.B * 255 + 22)
-                    )
+                    button.BackgroundColor3 = lighten(22)
                 end)
             end)
             button.MouseLeave:Connect(function()
@@ -151,13 +158,13 @@ Widgets.new = function(env)
         return box
     end
 
+    -- Скролл-контейнер. Высоту полотна (CanvasSize) задаёт вызывающий код.
     function self.scroll(parent, props)
         local options = {
             BackgroundTransparency = 1,
             BorderSizePixel = 0,
             ScrollBarThickness = 4,
             CanvasSize = UDim2.new(0, 0, 0, 0),
-            AutomaticCanvasSize = Enum.AutomaticSize.Y,
             ScrollingDirection = Enum.ScrollingDirection.Y,
             Parent = parent,
         }
@@ -165,22 +172,39 @@ Widgets.new = function(env)
             options[key] = value
         end
         local frame = self.create("ScrollingFrame", options)
-        self.create("UIPadding", {
-            PaddingRight = UDim.new(0, 6),
-            PaddingTop = UDim.new(0, 2),
-            PaddingBottom = UDim.new(0, 2),
-            Parent = frame,
-        })
-        self.create("UIListLayout", {
-            Padding = UDim.new(0, 8),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            Parent = frame,
-        })
         return frame
     end
 
-    -- Вертикальный список внутри карточки: элементы не накладываются друг на друга,
-    -- а высота карточки подстраивается сама.
+    -- Карточка фиксированной высоты (элементы внутри позиционируются вручную).
+    function self.card(parent, props)
+        local options = {
+            BackgroundColor3 = theme.card,
+            Size = UDim2.new(1, 0, 0, 0),
+            BorderSizePixel = 0,
+            Parent = parent,
+        }
+        for key, value in pairs(props or {}) do
+            options[key] = value
+        end
+        local card = self.create("Frame", options)
+        self.corner(card, theme.radius)
+        return card
+    end
+
+    function self.divider(parent, props)
+        local options = {
+            BackgroundColor3 = theme.stroke,
+            BackgroundTransparency = 0.4,
+            Size = UDim2.new(1, 0, 0, 1),
+            BorderSizePixel = 0,
+            Parent = parent,
+        }
+        for key, value in pairs(props or {}) do
+            options[key] = value
+        end
+        return self.create("Frame", options)
+    end
+
     function self.vlist(parent, padding)
         return self.create("UIListLayout", {
             Padding = UDim.new(0, padding or 6),
@@ -189,12 +213,14 @@ Widgets.new = function(env)
         })
     end
 
-    function self.divider(parent, props)
-        return self.create("Frame", {
-            BackgroundColor3 = theme.stroke,
-            Size = UDim2.new(1, 0, 0, 1),
-            BorderSizePixel = 0,
-            Parent = parent,
+    -- Заголовок карточки с иконкой-слешем слева.
+    function self.cardTitle(card, text, color)
+        return self.label(card, text, {
+            Size = UDim2.new(1, 0, 0, 14),
+            Position = UDim2.new(0, 12, 0, 8),
+            TextColor3 = color or theme.muted,
+            TextSize = 10,
+            Font = theme.fontBold,
         })
     end
 
@@ -205,9 +231,10 @@ Widgets.new = function(env)
         })
         self.corner(row, theme.radiusSmall)
         self.label(row, labelText, {
-            Size = UDim2.new(1, -70, 1, 0),
+            Size = UDim2.new(1, -74, 1, 0),
             Position = UDim2.new(0, 12, 0, 0),
-            TextSize = 13,
+            TextSize = 12,
+            TextWrapped = true,
         })
         local track = self.frame(row, {
             BackgroundColor3 = initial and theme.accent or theme.stroke,
@@ -270,44 +297,27 @@ Widgets.new = function(env)
         return track
     end
 
-    function self.card(parent, props)
+    -- Строка «подпись — значение» фиксированной высоты.
+    function self.statRow(parent, title, props)
         local options = {
-            BackgroundColor3 = theme.card,
-            Size = UDim2.new(1, 0, 0, 0),
-            AutomaticSize = Enum.AutomaticSize.Y,
-            Parent = parent,
+            BackgroundTransparency = 1,
+            Size = UDim2.new(1, 0, 0, 18),
         }
         for key, value in pairs(props or {}) do
             options[key] = value
         end
-        local card = self.create("Frame", options)
-        self.corner(card, theme.radius)
-        self.create("UIPadding", {
-            PaddingTop = UDim.new(0, 10),
-            PaddingBottom = UDim.new(0, 10),
-            PaddingLeft = UDim.new(0, 12),
-            PaddingRight = UDim.new(0, 12),
-            Parent = card,
-        })
-        return card
-    end
-
-    function self.statRow(parent, title)
-        local row = self.frame(parent, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 22),
-        })
+        local row = self.frame(parent, options)
         self.label(row, title, {
-            Size = UDim2.new(0.55, 0, 1, 0),
+            Size = UDim2.new(0.58, 0, 1, 0),
             TextColor3 = theme.muted,
-            TextSize = 13,
+            TextSize = 12,
         })
         local value = self.label(row, "—", {
-            Size = UDim2.new(0.45, -4, 1, 0),
-            Position = UDim2.new(0.55, 0, 0, 0),
+            Size = UDim2.new(0.42, -2, 1, 0),
+            Position = UDim2.new(0.58, 0, 0, 0),
             TextColor3 = theme.text,
             TextXAlignment = Enum.TextXAlignment.Right,
-            TextSize = 13,
+            TextSize = 12,
             Font = theme.fontBold,
         })
         row.setValue = function(text, color)
@@ -323,26 +333,38 @@ Widgets.new = function(env)
         local chip = self.create("TextLabel", {
             BackgroundColor3 = color or theme.panelAlt,
             Font = theme.fontBold,
-            TextSize = 11,
+            TextSize = 10,
             TextColor3 = theme.text,
             Text = text or "",
-            Size = UDim2.new(0, 0, 0, 20),
-            AutomaticSize = Enum.AutomaticSize.X,
             BorderSizePixel = 0,
             Parent = parent,
         })
         self.corner(chip, UDim.new(1, 0))
-        self.create("UIPadding", {
-            PaddingLeft = UDim.new(0, 8),
-            PaddingRight = UDim.new(0, 8),
-            Parent = chip,
-        })
         chip.setColor = function(newColor)
             pcall(function()
                 chip.BackgroundColor3 = newColor
             end)
         end
         return chip
+    end
+
+    -- Поле ввода с подписью сверху; height = высота под подпись + поле.
+    function self.field(parent, caption, placeholder, value)
+        local holder = self.frame(parent, {
+            BackgroundTransparency = 1,
+            Size = UDim2.new(1, 0, 0, 44),
+        })
+        self.label(holder, caption, {
+            Size = UDim2.new(1, 0, 0, 14),
+            TextColor3 = theme.muted,
+            TextSize = 10,
+        })
+        local box = self.textBox(holder, placeholder, {
+            Size = UDim2.new(1, 0, 0, 28),
+            Position = UDim2.new(0, 0, 0, 15),
+            Text = value or "",
+        })
+        return box, holder
     end
 
     return self

@@ -255,7 +255,17 @@ App.new = function(env)
             autoplay = function() return self.autoplay end,
             teleport = function() return self.teleport end,
             setHudVisible = function(value)
-                hud.setVisible(value)
+                config.ui.showHud = value
+                hud.setVisible(value and true or false)
+            end,
+            minimizeWindow = function()
+                if self.window then
+                    self.window.setMinimized(true)
+                end
+            end,
+            notifySetEnabled = function(value)
+                notify.enabled = value and true or false
+                config.ui.notifications = value and true or false
             end,
             applyHotkey = function()
                 self.applyHotkey()
@@ -354,6 +364,11 @@ App.new = function(env)
             end
             hud.update(state, tracker, orderInfo)
             window.refresh(state, tracker)
+            if active and window.setBubbleText then
+                window.setBubbleText(string.format("%d%%", math.floor(orders.progress(active))))
+            elseif window.setBubbleText then
+                window.setBubbleText("")
+            end
         end
 
         -- Опрос баланса ---------------------------------------------------------
@@ -403,6 +418,14 @@ App.new = function(env)
                 local entry = tracker.endGame("lobby")
                 if entry then
                     Util.log("игра закончена: %s монет за %s", Util.shortNumber(entry.coins), Util.formatDuration(entry.duration))
+                    -- Засчитываем игру как +1 к цели заказа (если задана в уровнях).
+                    if config.autoplay.countGames ~= false then
+                        local order = orders.accepted()
+                        if order and (order.levelsGoal or 0) > 0 then
+                            orders.addEarned(0, 0, 1)
+                            notify.push("Заказ: +1 сыгранная игра", "info")
+                        end
+                    end
                 end
             end
             self.updateHud()
@@ -439,10 +462,7 @@ App.new = function(env)
                     local keyCode = inputObject.KeyCode
                     local name = tostring(keyCode):gsub("Enum.KeyCode.", "")
                     if name == keyName then
-                        local visible = window.toggle()
-                        if hud.gui then
-                            hud.setVisible(visible)
-                        end
+                        window.toggle()
                     end
                 end)
             end)
@@ -535,6 +555,7 @@ App.new = function(env)
                 end
             end)
 
+            hud.setVisible(config.ui.showHud ~= false)
             notify.success(string.format("TDS Hub v%s загружен. Меню: %s", ctx.version, config.ui.toggleKey))
             Util.log("хаб запущен: %s (%s)", tostring(state.placeName), tostring(state.placeKind))
             return self

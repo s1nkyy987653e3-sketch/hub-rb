@@ -69,11 +69,13 @@ Orders.new = function(env)
         local gemsBefore = Util.number(payload.gemsBefore)
         local coinsGoal = Util.number(payload.coinsGoal)
         local gemsGoal = Util.number(payload.gemsGoal)
-        if coinsGoal < 0 or gemsGoal < 0 then
+        local levelsBefore = Util.number(payload.levelsBefore)
+        local levelsGoal = Util.number(payload.levelsGoal)
+        if coinsGoal < 0 or gemsGoal < 0 or levelsGoal < 0 then
             return nil, "Цель не может быть отрицательной"
         end
-        if coinsGoal <= 0 and gemsGoal <= 0 then
-            return nil, "Нужно задать, сколько нафармить (монеты или гемы)"
+        if coinsGoal <= 0 and gemsGoal <= 0 and levelsGoal <= 0 then
+            return nil, "Нужно задать цель: монеты, гемы или уровни"
         end
         local order = {
             id = self.nextId,
@@ -83,8 +85,12 @@ Orders.new = function(env)
             gemsBefore = gemsBefore,
             coinsGoal = coinsGoal,
             gemsGoal = gemsGoal,
+            levelsBefore = levelsBefore,
+            levelsGoal = levelsGoal,
+            levelsEarned = 0,
             coinsAfter = coinsBefore + coinsGoal,
             gemsAfter = gemsBefore + gemsGoal,
+            levelsAfter = levelsBefore + levelsGoal,
             coinsEarned = 0,
             gemsEarned = 0,
             status = "draft", -- draft | active | paused | done | unfit
@@ -165,18 +171,21 @@ Orders.new = function(env)
         end
         local coinsDone = order.coinsGoal <= 0 or order.coinsEarned >= order.coinsGoal
         local gemsDone = order.gemsGoal <= 0 or order.gemsEarned >= order.gemsGoal
-        return coinsDone and gemsDone
+        local levelsDone = order.levelsGoal <= 0 or order.levelsEarned >= order.levelsGoal
+        return coinsDone and gemsDone and levelsDone
     end
 
     function self.progress(order)
         if not order then
             return 0
         end
-        local totalGoal = order.coinsGoal + order.gemsGoal
+        local totalGoal = order.coinsGoal + order.gemsGoal + order.levelsGoal
         if totalGoal <= 0 then
             return 0
         end
-        local earned = math.min(order.coinsEarned, order.coinsGoal) + math.min(order.gemsEarned, order.gemsGoal)
+        local earned = math.min(order.coinsEarned, order.coinsGoal)
+            + math.min(order.gemsEarned, order.gemsGoal)
+            + math.min(order.levelsEarned, order.levelsGoal)
         return Util.clamp((earned / totalGoal) * 100, 0, 100)
     end
 
@@ -184,13 +193,14 @@ Orders.new = function(env)
         return {
             coins = math.max(0, order.coinsGoal - order.coinsEarned),
             gems = math.max(0, order.gemsGoal - order.gemsEarned),
+            levels = math.max(0, order.levelsGoal - order.levelsEarned),
         }
     end
 
     -- Учёт заработка. Вызывается при каждом изменении баланса.
     -- deltaCoins/deltaGems — насколько вырос баланс с прошлого замера.
     -- Пока заказ выполняется, это прибавляется к нему; иначе — игнорируется.
-    function self.applyDelta(deltaCoins, deltaGems)
+    function self.applyDelta(deltaCoins, deltaGems, deltaLevels)
         local order = find(self.acceptedId)
         if not order or order.status ~= "active" then
             return false
@@ -202,6 +212,10 @@ Orders.new = function(env)
         end
         if deltaGems and deltaGems > 0 then
             order.gemsEarned = order.gemsEarned + deltaGems
+            changed = true
+        end
+        if deltaLevels and deltaLevels > 0 then
+            order.levelsEarned = (order.levelsEarned or 0) + deltaLevels
             changed = true
         end
         if not changed then
@@ -219,6 +233,11 @@ Orders.new = function(env)
             emit("progress", order)
         end
         return true
+    end
+
+    -- Ручное добавление прогресса (например, засчитанные уровни или победы).
+    function self.addEarned(coins, gems, levels)
+        return self.applyDelta(coins or 0, gems or 0, levels or 0)
     end
 
     -- Сериализация ---------------------------------------------------------------
@@ -253,10 +272,14 @@ Orders.new = function(env)
                     gemsBefore = Util.number(raw.gemsBefore),
                     coinsGoal = Util.number(raw.coinsGoal),
                     gemsGoal = Util.number(raw.gemsGoal),
+                    levelsBefore = Util.number(raw.levelsBefore),
+                    levelsGoal = Util.number(raw.levelsGoal),
+                    levelsEarned = Util.number(raw.levelsEarned),
                     coinsEarned = Util.number(raw.coinsEarned),
                     gemsEarned = Util.number(raw.gemsEarned),
                     coinsAfter = Util.number(raw.coinsAfter),
                     gemsAfter = Util.number(raw.gemsAfter),
+                    levelsAfter = Util.number(raw.levelsAfter),
                     status = tostring(raw.status or "draft"),
                     createdAt = Util.number(raw.createdAt),
                     acceptedAt = raw.acceptedAt and Util.number(raw.acceptedAt) or nil,

@@ -194,6 +194,9 @@ InstanceMeta.__index = function(self, key)
     if defaults[key] ~= nil then
         return defaults[key]
     end
+    if key == "Size" then
+        return Mock.guiDefaults(rawget(self, "ClassName")) or UDim2.new(0, 0, 0, 0)
+    end
     return nil
 end
 
@@ -224,7 +227,19 @@ Mock.propertyDefaults = {
     Transparency = 0,
     BackgroundTransparency = 0,
     TextTransparency = 0,
+    ClipsDescendants = false,
+    ZIndex = 1,
 }
+
+-- В Roblox у любого GuiObject есть Size (по умолчанию 0,0), а у фреймов он не
+-- появляется сам. Даём дефолт, чтобы проверки размеров были осмысленными.
+function Mock.guiDefaults(className)
+    if className == "Frame" or className == "ScrollingFrame" or className == "TextButton"
+        or className == "TextLabel" or className == "TextBox" or className == "ImageButton" then
+        return UDim2.new(0, 100, 0, 50)
+    end
+    return nil
+end
 
 function Mock.newInstance(className, name)
     local instance = {

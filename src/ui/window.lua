@@ -1,4 +1,4 @@
--- Главное окно: перетаскивание, вкладки, подразделы.
+-- Главное окно: перетаскивание, вкладки, подразделы, сворачивание в кнопку-шарик.
 local Window = {}
 
 Window.new = function(env)
@@ -6,6 +6,12 @@ Window.new = function(env)
     local theme = env.theme
     local widgets = env.widgets
     local Util = env.util
+
+    local WIDTH = 640
+    local HEIGHT = 440
+    local TAB_HEIGHT = 36
+    local TAB_GAP = 6
+    local TAB_TOP = 8
 
     local self = {
         gui = nil,
@@ -15,7 +21,7 @@ Window.new = function(env)
         subTabs = {},
         currentTab = nil,
         visible = true,
-        built = {},
+        minimized = false,
     }
 
     local function parentGui()
@@ -36,6 +42,65 @@ Window.new = function(env)
         return api.resolvePath(player, "PlayerGui")
     end
 
+    -- Перетаскивание любого элемента (окно и кнопка-шарик).
+    local function makeDraggable(handle, target, dragButton, getStart)
+        local dragging = false
+        local dragStart = nil
+        local startPos = nil
+
+        handle.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1
+                or input.UserInputType == Enum.UserInputType.Touch then
+                dragging = true
+                dragStart = input.Position
+                startPos = target.Position
+            end
+        end)
+        handle.InputEnded:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1
+                or input.UserInputType == Enum.UserInputType.Touch then
+                dragging = false
+            end
+        end)
+        local connection = nil
+        local services = env.api and env.api.services()
+        local inputService = services and services.userInput
+        if not inputService and (type(game) == "userdata" or type(game) == "table") then
+            local ok, service = pcall(function()
+                return game:GetService("UserInputService")
+            end)
+            if ok then
+                inputService = service
+            end
+        end
+        if inputService then
+            pcall(function()
+                connection = inputService.InputChanged:Connect(function(input)
+                    if not dragging or not dragStart then
+                        return
+                    end
+                    if input.UserInputType ~= Enum.UserInputType.MouseMovement
+                        and input.UserInputType ~= Enum.UserInputType.Touch then
+                        return
+                    end
+                    local delta = input.Position - dragStart
+                    target.Position = UDim2.new(
+                        startPos.X.Scale, startPos.X.Offset + delta.X,
+                        startPos.Y.Scale, startPos.Y.Offset + delta.Y
+                    )
+                end)
+            end)
+        end
+        return function()
+            dragging = false
+            if connection then
+                pcall(function()
+                    connection:Disconnect()
+                end)
+            end
+        end
+    end
+
     function self.build(ctx)
         if self.gui then
             return self.gui
@@ -46,6 +111,7 @@ Window.new = function(env)
             return nil
         end
         self.ctx = ctx
+
         local gui = widgets.create("ScreenGui", {
             Name = "TDSHubWindow",
             ResetOnSpawn = false,
@@ -55,38 +121,49 @@ Window.new = function(env)
         })
         self.gui = gui
 
+        -- Окно -------------------------------------------------------------------
         local root = widgets.frame(gui, {
             BackgroundColor3 = theme.bg,
             BackgroundTransparency = theme.transparency,
-            Size = UDim2.new(0, 620, 0, 420),
-            Position = UDim2.new(0.5, -310, 0.5, -210),
+            Size = UDim2.new(0, WIDTH, 0, HEIGHT),
+            Position = UDim2.new(0.5, -WIDTH / 2, 0.5, -HEIGHT / 2),
         })
         widgets.corner(root, UDim.new(0, 12))
         widgets.stroke(root, theme.stroke, 1)
         self.root = root
 
-        -- Заголовок / перетаскивание -------------------------------------------
+        -- Шапка: она же ручка перетаскивания.
         local bar = widgets.frame(root, {
             BackgroundColor3 = theme.panel,
-            Size = UDim2.new(1, 0, 0, 42),
+            Size = UDim2.new(1, 0, 0, 40),
         })
         widgets.corner(bar, UDim.new(0, 12))
         widgets.label(bar, "TDS HUB", {
-            Size = UDim2.new(0, 120, 1, 0),
+            Size = UDim2.new(0, 110, 1, 0),
             Position = UDim2.new(0, 14, 0, 0),
             TextColor3 = theme.accent,
             Font = theme.fontBold,
             TextSize = 15,
         })
-        self.versionLabel = widgets.label(bar, "v—", {
+        widgets.label(bar, "v" .. tostring(ctx.version), {
             Size = UDim2.new(0, 80, 1, 0),
-            Position = UDim2.new(0, 118, 0, 0),
+            Position = UDim2.new(0, 112, 0, 0),
             TextColor3 = theme.muted,
-            TextSize = 11,
+            TextSize = 10,
         })
+
+        local hide = widgets.button(bar, "—", {
+            BackgroundColor3 = theme.panelAlt,
+            Size = UDim2.new(0, 28, 0, 26),
+            Position = UDim2.new(1, -70, 0.5, -13),
+            TextSize = 14,
+        })
+        hide.MouseButton1Click:Connect(function()
+            self.setMinimized(true)
+        end)
         local close = widgets.button(bar, "✕", {
-            BackgroundColor3 = Color3.fromRGB(80, 40, 46),
-            Size = UDim2.new(0, 26, 0, 26),
+            BackgroundColor3 = Color3.fromRGB(84, 40, 48),
+            Size = UDim2.new(0, 28, 0, 26),
             Position = UDim2.new(1, -36, 0.5, -13),
             TextSize = 13,
         })
@@ -94,108 +171,57 @@ Window.new = function(env)
             self.setVisible(false)
         end)
 
-        local dragArea = widgets.create("TextButton", {
+        local dragHandle = widgets.create("TextButton", {
             BackgroundTransparency = 1,
             Text = "",
-            Size = UDim2.new(1, -170, 1, 0),
+            Size = UDim2.new(1, -150, 1, 0),
             Position = UDim2.new(0, 0, 0, 0),
             Parent = bar,
         })
-        local dragging = false
-        local dragStart, startPos
-        dragArea.InputBegan:Connect(function(input)
-            if input.UserInputType == Enum.UserInputType.MouseButton1
-                or input.UserInputType == Enum.UserInputType.Touch then
-                dragging = true
-                dragStart = input.Position
-                startPos = root.Position
-            end
-        end)
-        dragArea.InputEnded:Connect(function(input)
-            if input.UserInputType == Enum.UserInputType.MouseButton1
-                or input.UserInputType == Enum.UserInputType.Touch then
-                dragging = false
-            end
-        end)
-        widgets.create("UIScale", { Scale = 1, Parent = root })
-        if type(game) == "userdata" or type(game) == "table" then
-            pcall(function()
-                game:GetService("UserInputService").InputChanged:Connect(function(input)
-                    if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
-                        or input.UserInputType == Enum.UserInputType.Touch) then
-                        local delta = input.Position - dragStart
-                        root.Position = UDim2.new(
-                            startPos.X.Scale, startPos.X.Offset + delta.X,
-                            startPos.Y.Scale, startPos.Y.Offset + delta.Y
-                        )
-                    end
-                end)
-            end)
-        end
+        self.stopDrag = makeDraggable(dragHandle, root, nil)
 
-        -- Левое меню -----------------------------------------------------------
+        -- Боковое меню ----------------------------------------------------------
         local sidebar = widgets.frame(root, {
             BackgroundColor3 = theme.panel,
-            Size = UDim2.new(0, 132, 1, -54),
+            Size = UDim2.new(0, 132, 1, -52),
             Position = UDim2.new(0, 8, 0, 46),
         })
         widgets.corner(sidebar, theme.radius)
-        widgets.create("UIListLayout", {
-            Padding = UDim.new(0, 6),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            Parent = sidebar,
-        })
-        widgets.create("UIPadding", {
-            PaddingTop = UDim.new(0, 8),
-            PaddingBottom = UDim.new(0, 8),
-            PaddingLeft = UDim.new(0, 8),
-            PaddingRight = UDim.new(0, 8),
-            Parent = sidebar,
-        })
 
         local content = widgets.frame(root, {
             BackgroundColor3 = theme.panelAlt,
-            BackgroundTransparency = 0.3,
-            Size = UDim2.new(1, -156, 1, -54),
+            BackgroundTransparency = 0.25,
+            Size = UDim2.new(1, -156, 1, -52),
             Position = UDim2.new(0, 148, 0, 46),
         })
         widgets.corner(content, theme.radius)
-        widgets.create("UIPadding", {
-            PaddingTop = UDim.new(0, 10),
-            PaddingBottom = UDim.new(0, 10),
-            PaddingLeft = UDim.new(0, 10),
-            PaddingRight = UDim.new(0, 10),
-            Parent = content,
-        })
         self.content = content
 
         local subBar = widgets.frame(content, {
             BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, 28),
-        })
-        widgets.create("UIListLayout", {
-            FillDirection = Enum.FillDirection.Horizontal,
-            Padding = UDim.new(0, 6),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            Parent = subBar,
+            Size = UDim2.new(1, -20, 0, 28),
+            Position = UDim2.new(0, 10, 0, 8),
         })
         self.subBar = subBar
 
         local pageHolder = widgets.frame(content, {
             BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 1, -34),
-            Position = UDim2.new(0, 0, 0, 34),
+            Size = UDim2.new(1, -20, 1, -46),
+            Position = UDim2.new(0, 10, 0, 40),
         })
         self.pageHolder = pageHolder
 
-        -- Кнопки вкладок -------------------------------------------------------
-        local tabOrder = { { id = "farm", label = "Фарм" }, { id = "orders", label = "Заказы" }, { id = "settings", label = "Настройки" } }
+        local tabOrder = {
+            { id = "farm", label = "Фарм" },
+            { id = "orders", label = "Заказы" },
+            { id = "settings", label = "Настройки" },
+        }
         for index, tab in ipairs(tabOrder) do
             local button = widgets.button(sidebar, tab.label, {
                 BackgroundColor3 = theme.panelAlt,
-                Size = UDim2.new(1, 0, 0, 34),
+                Size = UDim2.new(1, -16, 0, TAB_HEIGHT),
+                Position = UDim2.new(0, 8, 0, TAB_TOP + (index - 1) * (TAB_HEIGHT + TAB_GAP)),
                 TextSize = 13,
-                LayoutOrder = index,
             })
             button.MouseButton1Click:Connect(function()
                 self.showTab(tab.id)
@@ -203,25 +229,90 @@ Window.new = function(env)
             self.tabs[tab.id] = button
         end
 
-        self.versionLabel.Text = "v" .. tostring(ctx.version)
-
-        -- Сборка страниц -------------------------------------------------------
-        self.pages.farm = widgets.frame(pageHolder, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 1, 0),
-        })
-        self.pages.orders = widgets.frame(pageHolder, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 1, 0),
-        })
-        self.pages.settings = widgets.frame(pageHolder, {
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 1, 0),
+        local hint = widgets.label(sidebar, "перетаскивай за шапку\n— свернуть в кнопку\n✕ — закрыть", {
+            Size = UDim2.new(1, -16, 0, 46),
+            Position = UDim2.new(0, 8, 1, -54),
+            TextSize = 9,
+            TextColor3 = theme.muted,
+            TextWrapped = true,
+            TextYAlignment = Enum.TextYAlignment.Top,
         })
 
-        self.farmPage = env.farmTab.build(self.pages.farm, ctx)
+        -- Страницы ---------------------------------------------------------------
+        for _, id in ipairs({ "farm", "orders", "settings" }) do
+            self.pages[id] = widgets.frame(pageHolder, {
+                BackgroundTransparency = 1,
+                Size = UDim2.new(1, 0, 1, 0),
+                Visible = false,
+            })
+        end
+
+        env.farmTab.build(self.pages.farm, ctx)
         self.buildOrders(ctx)
-        self.settingsPage = env.settingsTab.build(self.pages.settings, ctx)
+        env.settingsTab.build(self.pages.settings, ctx)
+
+        -- Кнопка-шарик (свёрнутое состояние) -------------------------------------
+        local bubble = widgets.create("TextButton", {
+            BackgroundColor3 = theme.accent,
+            AutoButtonColor = false,
+            Text = "",
+            Size = UDim2.new(0, 52, 0, 52),
+            Position = UDim2.new(0, 16, 0, 120),
+            Visible = false,
+            Parent = gui,
+        })
+        widgets.corner(bubble, UDim.new(1, 0))
+        widgets.stroke(bubble, Color3.fromRGB(255, 255, 255), 1)
+        widgets.label(bubble, "TDS", {
+            Size = UDim2.new(1, 0, 1, 0),
+            TextColor3 = Color3.fromRGB(255, 255, 255),
+            Font = theme.fontBold,
+            TextSize = 13,
+            TextXAlignment = Enum.TextXAlignment.Center,
+        })
+        local badge = widgets.label(bubble, "", {
+            Size = UDim2.new(0, 22, 0, 14),
+            Position = UDim2.new(1, -18, 1, -16),
+            TextColor3 = theme.green,
+            Font = theme.fontBold,
+            TextSize = 9,
+            TextXAlignment = Enum.TextXAlignment.Center,
+        })
+        self.bubbleBadge = badge
+        self.bubble = bubble
+
+        -- Кнопку можно и двигать, и нажимать: клик открывает окно только если
+        -- её не сдвинули (иначе перетаскивание всегда разворачивало бы меню).
+        local dragDistance = 0
+        bubble.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1
+                or input.UserInputType == Enum.UserInputType.Touch then
+                dragDistance = 0
+                bubble._pressPos = input.Position
+            end
+        end)
+        bubble.InputChanged:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseMovement
+                or input.UserInputType == Enum.UserInputType.Touch then
+                if bubble._pressPos then
+                    local delta = input.Position - bubble._pressPos
+                    dragDistance = math.max(dragDistance, math.abs(delta.X) + math.abs(delta.Y))
+                end
+            end
+        end)
+        bubble.InputEnded:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1
+                or input.UserInputType == Enum.UserInputType.Touch then
+                bubble._pressPos = nil
+            end
+        end)
+        bubble.MouseButton1Click:Connect(function()
+            if dragDistance > 6 then
+                return
+            end
+            self.setMinimized(false)
+        end)
+        self.stopBubbleDrag = makeDraggable(bubble, bubble, nil)
 
         self.showTab("farm")
         return gui
@@ -239,8 +330,8 @@ Window.new = function(env)
                 Size = UDim2.new(1, 0, 1, 0),
             }),
         }
-        self.createPage = env.ordersTab.buildCreate(self.subPages.create, ctx)
-        self.listPage = env.ordersTab.buildList(self.subPages.list, ctx)
+        env.ordersTab.buildCreate(self.subPages.create, ctx)
+        env.ordersTab.buildList(self.subPages.list, ctx)
         self.ordersTab = env.ordersTab
     end
 
@@ -250,6 +341,7 @@ Window.new = function(env)
                 child:Destroy()
             end
         end
+        self.subTabs = {}
         if self.currentTab ~= "orders" then
             return
         end
@@ -257,13 +349,12 @@ Window.new = function(env)
             { id = "create", label = "Создать заказ" },
             { id = "list", label = "Активные заказы" },
         }
-        self.subTabs = {}
         for index, def in ipairs(defs) do
             local button = widgets.button(self.subBar, def.label, {
                 BackgroundColor3 = theme.panelAlt,
-                Size = UDim2.new(0, 130, 1, 0),
-                TextSize = 11,
-                LayoutOrder = index,
+                Size = UDim2.new(0, 138, 1, 0),
+                Position = UDim2.new((index - 1) * 0.5, (index - 1) * 6, 0, 0),
+                TextSize = 10,
             })
             button.MouseButton1Click:Connect(function()
                 self.showSubTab(def.id)
@@ -291,6 +382,7 @@ Window.new = function(env)
     end
 
     function self.showOrdersList()
+        self.setMinimized(false)
         self.showTab("orders")
         self.showSubTab("list")
     end
@@ -309,6 +401,7 @@ Window.new = function(env)
         if id == "orders" then
             self.buildSubTabs()
         end
+        self.refresh(self.ctx and self.ctx.state, self.ctx and self.ctx.tracker)
     end
 
     function self.setVisible(state)
@@ -320,20 +413,50 @@ Window.new = function(env)
         end
     end
 
+    -- Свернуть в кнопку / развернуть обратно.
+    function self.setMinimized(state)
+        self.minimized = state and true or false
+        if self.root then
+            pcall(function()
+                self.root.Visible = not self.minimized
+            end)
+        end
+        if self.bubble then
+            pcall(function()
+                self.bubble.Visible = self.minimized
+            end)
+        end
+        if not self.minimized then
+            self.setVisible(true)
+        end
+        return self.minimized
+    end
+
     function self.toggle()
+        if self.minimized then
+            self.setMinimized(false)
+            return true
+        end
         self.setVisible(not self.visible)
         return self.visible
     end
 
+    function self.setBubbleText(text)
+        if self.bubbleBadge then
+            pcall(function()
+                self.bubbleBadge.Text = text or ""
+            end)
+        end
+    end
+
     function self.refresh(state, tracker)
-        if not self.gui or not self.visible then
+        if not self.gui or not self.visible or self.minimized then
             return
         end
         pcall(function()
-            if self.currentTab == "farm" and env.farmTab.update then
+            if self.currentTab == "farm" then
                 env.farmTab.update(state, tracker)
-            end
-            if self.currentTab == "settings" and env.settingsTab.update then
+            elseif self.currentTab == "settings" then
                 env.settingsTab.update(state, self.ctx)
             end
         end)
