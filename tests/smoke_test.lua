@@ -1,0 +1,554 @@
+-- Дымовой тест: запускаем собранный релиз в мок-окружении Roblox.
+-- Проверяем, что UI строится, баланс читается, заказы работают и сохраняются.
+local Mock = dofile("tests/mock_roblox.lua")
+-- Мок перехватывает print ради проверки логов, поэтому запоминаем настоящий.
+local out = print
+
+local T = {}
+local tests = {}
+T.test = function(name, fn)
+    tests[#tests + 1] = { name = name, fn = fn }
+end
+
+local RELEASE_SOURCE = (function()
+    local handle = assert(io.open("release/TDSHub.lua", "rb"))
+    local content = handle:read("*a")
+    handle:close()
+    return content
+end)()
+
+local function bootRelease(options)
+    options = options or {}
+    -- Ремуты по умолчанию лежат в ReplicatedStorage/Remotes/...
+    if options.remotesFolder then
+        options.currencyRemotes = options.remotesFolder
+    end
+    Mock.setup(options)
+    Mock.httpBody = RELEASE_SOURCE
+    local chunk = assert(loadfile("release/TDSHub.lua"))
+    local ok, err = pcall(chunk)
+    if not ok then
+        error("релиз упал при запуске: " .. tostring(err), 0)
+    end
+    return Mock.genv.TDSHub
+end
+
+T.test("релиз запускается и создаёт окно, HUD и API", function()
+    local api = bootRelease({ coins = 4321, gems = 77 })
+    assert(Mock.logs, "логи")
+    local hub = api.hub
+    assert(hub, "hub создан")
+    assert(hub.window and hub.window.gui, "окно создано")
+    assert(hub.hud and hub.hud.gui, "HUD создан")
+    local guiNames = {}
+    for _, child in ipairs(Mock.playerGui:GetChildren()) do
+        guiNames[child.Name] = true
+    end
+    assert(guiNames["TDSHubWindow"], "ScreenGui окна в PlayerGui")
+    assert(guiNames["TDSHubHud"], "ScreenGui HUD в PlayerGui")
+    assert(api.version ~= nil, "версия доступна")
+end)
+
+T.test("баланс читается из ремутов и обновляется", function()
+    local api = bootRelease({ coins = 2500, gems = 40 })
+    local snap = api.snapshot()
+    assert(snap.coins == 2500, "монеты: " .. tostring(snap.coins) .. " src=" .. tostring(snap.currencySource))
+    assert(snap.gems == 40, "гемы: " .. tostring(snap.gems))
+
+    Mock.balance.coins = 8000
+    api.hub.pollCurrency(true)
+    snap = api.snapshot()
+    assert(snap.coins == 8000, "обновились монеты: " .. tostring(snap.coins))
+end)
+
+T.test("создание заказа через API и учёт заработка", function()
+    local api = bootRelease({ coins = 1000, gems = 10 })
+    local order = api.createOrder({
+        name = "тест-заказ",
+        account = "TestPlayer",
+        coinsBefore = 1000,
+        gemsBefore = 10,
+        coinsGoal = 500,
+        gemsGoal = 0,
+    })
+    assert(order, "заказ создан")
+    assert(#api.listOrders() == 1, "в списке один заказ")
+
+    -- До принятия ничего не добавляется.
+    Mock.balance.coins = 1400
+    api.hub.pollCurrency(true)
+    assert(order.coinsEarned == 0, "до принятия пусто")
+
+    assert(api.acceptOrder(order.id), "принят")
+    Mock.balance.coins = 1700
+    api.hub.pollCurrency(true)
+    assert(order.coinsEarned == 300, "начислено 300, а не " .. tostring(order.coinsEarned))
+
+    Mock.balance.coins = 1900
+    api.hub.pollCurrency(true)
+    assert(order.coinsEarned == 500, "начислено 500")
+    assert(order.status == "done", "заказ выполнен: " .. tostring(order.status))
+    assert(api.listOrders()[1].status == "done")
+end)
+
+T.test("заказы сохраняются и переживают перезапуск клиента", function()
+    local api = bootRelease({ coins = 500, gems = 5, userId = 555 })
+    local order = api.createOrder({ name = "переживи перезапуск", coinsGoal = 100 })
+    api.acceptOrder(order.id)
+    Mock.balance.coins = 700
+    api.hub.pollCurrency(true)
+    api.save()
+
+    local path = "TDSHub/accounts/555.json"
+    assert(Mock.files[path] ~= nil, "файл профиля записан")
+
+    -- Новый клиент, тот же файл, тот же аккаунт.
+    local files = Mock.files
+    local api2 = bootRelease({ coins = 700, gems = 5, userId = 555, files = files })
+    local restored = api2.listOrders()
+    assert(#restored == 1, "заказ на месте")
+    assert(restored[1].name == "переживи перезапуск")
+    assert(restored[1].coinsEarned == 200, "заработок сохранён: " .. tostring(restored[1].coinsEarned))
+end)
+
+T.test("другой аккаунт видит свои заказы", function()
+    local files = {}
+    local api = bootRelease({ userId = 111, coins = 100, files = files })
+    api.createOrder({ name = "аккаунт 111", coinsGoal = 50 })
+    api.save()
+
+    files = Mock.files
+    local api2 = bootRelease({ userId = 222, coins = 100, files = files })
+    assert(#api2.listOrders() == 0, "у другого аккаунта пусто")
+    api2.createOrder({ name = "аккаунт 222", coinsGoal = 50 })
+    api2.save()
+
+    files = Mock.files
+    local api3 = bootRelease({ userId = 111, coins = 100, files = files })
+    assert(#api3.listOrders() == 1, "у первого аккаунта снова свой заказ")
+    assert(api3.listOrders()[1].name == "аккаунт 111")
+end)
+
+T.test("UI: переключение вкладок и подразделов не падает", function()
+    local api = bootRelease({})
+    local hub = api.hub
+    hub.window.showTab("orders")
+    hub.window.showSubTab("list")
+    hub.window.showSubTab("create")
+    hub.window.showTab("settings")
+    hub.window.showTab("farm")
+    api.createOrder({ name = "для UI", coinsGoal = 10 })
+    hub.ctx.refreshAll()
+    hub.window.showOrdersList()
+    assert(hub.window.currentTab == "orders", "вкладка заказов")
+end)
+
+T.test("горячая клавиша переключает окно", function()
+    local api = bootRelease({})
+    local hub = api.hub
+    local input = Mock.services.UserInputService
+    input.InputBegan:Fire({ KeyCode = Enum.KeyCode.RightShift, UserInputType = Enum.UserInputType.Keyboard }, false)
+    assert(hub.window.visible == false, "окно скрылось")
+    input.InputBegan:Fire({ KeyCode = Enum.KeyCode.RightShift, UserInputType = Enum.UserInputType.Keyboard }, false)
+    assert(hub.window.visible == true, "окно вернулось")
+end)
+
+T.test("отмена выполнения останавливает начисление", function()
+    local api = bootRelease({ coins = 0, gems = 0 })
+    local order = api.createOrder({ name = "отмена", coinsGoal = 1000 })
+    api.acceptOrder(order.id)
+    Mock.balance.coins = 100
+    api.hub.pollCurrency(true)
+    assert(order.coinsEarned == 100)
+    api.hub.orders.cancel(order.id)
+    Mock.balance.coins = 900
+    api.hub.pollCurrency(true)
+    assert(order.coinsEarned == 100, "после отмены не растёт: " .. tostring(order.coinsEarned))
+end)
+
+T.test("повторный запуск не плодит дубли окон", function()
+    local api = bootRelease({})
+    local countBefore = #Mock.playerGui:GetChildren()
+    local chunk = assert(loadfile("release/TDSHub.lua"))
+    assert(pcall(chunk), "второй запуск без ошибок")
+    local countAfter = #Mock.playerGui:GetChildren()
+    assert(countAfter <= countBefore + 1, "окон не стало заметно больше: " .. countBefore .. " -> " .. countAfter)
+end)
+
+T.test("вход в матч начинает статистику, возврат в лобби её закрывает", function()
+    local api = bootRelease({ coins = 1000, gems = 0, placeId = 111, gameName = "TDS Lobby" })
+    local hub = api.hub
+    assert(hub.state.placeKind == "lobby", "старт в лобби: " .. tostring(hub.state.placeKind))
+
+    -- «Телепорт» в матч: меняем PlaceId и сообщаем хабу.
+    game.PlaceId = 3260590327
+    game.Name = "Tower Defense Simulator"
+    Mock.balance.coins = 1000
+    hub.pollCurrency(true)
+    hub.onPlaceChanged()
+    assert(hub.state.placeKind == "game", "теперь матч")
+    assert(hub.tracker.inGame(), "матч начат")
+
+    Mock.advance(600)
+    Mock.balance.coins = 4000
+    hub.pollCurrency(true)
+    local stats = hub.tracker.stats()
+    assert(stats.sessionCoins == 3000, "заработано 3000: " .. tostring(stats.sessionCoins))
+
+    -- Возврат в лобби.
+    game.PlaceId = 111
+    game.Name = "TDS Lobby"
+    hub.onPlaceChanged()
+    assert(hub.tracker.inGame() == false, "матч закрыт")
+    local last = hub.tracker.stats().lastGame
+    assert(last and last.coins == 3000, "последняя игра запомнена")
+end)
+
+T.test("queue_on_teleport получает команду запуска", function()
+    local api = bootRelease({})
+    local ok, err = api.hub.teleport.registerQueueOnTeleport()
+    assert(ok, "зарегистрировано: " .. tostring(err))
+    assert(#Mock.queued >= 1, "в очередь добавлена команда")
+    assert(Mock.queued[1]:find("loadstring") and Mock.queued[1]:find("HttpGet"), "команда скачивает и запускает")
+end)
+
+T.test("загрузчик перезапускает хаб (авто-загрузка после телепорта)", function()
+    local api = bootRelease({ coins = 10 })
+    local loader = Mock.genv.TDSHubLoader
+    assert(loader, "загрузчик зарегистрирован")
+    assert(type(loader.queueString) == "string" and loader.queueString:find("loadstring"), "строка для queue_on_teleport")
+    assert(type(loader.getSource()) == "string" and #loader.getSource() > 100, "исходник доступен")
+    Mock.advance(5)
+    local ok, err = loader.inject("smoke")
+    assert(ok, "inject сработал: " .. tostring(err))
+    assert(Mock.genv.TDSHub ~= nil, "новый экземпляр поднялся")
+end)
+
+T.test("диагностика находит раздатчики чисел и ремуты", function()
+    local api = bootRelease({})
+    local db = Mock.newInstance("Folder", "Data")
+    db.Parent = Mock.player
+    local coins = Mock.newInstance("IntValue", "Coins")
+    coins.Value = 777
+    coins.Parent = db
+    local gems = Mock.newInstance("IntValue", "Gems")
+    gems.Value = 9
+    gems.Parent = db
+
+    local scan = api.hub.api.scan()
+    local paths = {}
+    for _, item in ipairs(scan.numbers) do
+        paths[item.path] = item
+    end
+    assert(paths["Data/Coins"], "нашёл Data/Coins")
+    assert(paths["Data/Coins"].money, "распознал как валюту")
+    assert(paths["Data/Gems"].value == 9, "значение гемов")
+
+    local foundRemote = false
+    for _, item in ipairs(scan.remotes) do
+        if item.name == "GetCoins" and item.kind == "InvokeServer" then
+            foundRemote = true
+        end
+    end
+    assert(foundRemote, "нашёл ремут GetCoins")
+end)
+
+T.test("авто-настройка подставляет найденные источники", function()
+    local api = bootRelease({})
+    local db = Mock.newInstance("Folder", "PlayerData")
+    db.Parent = Mock.player
+    local coins = Mock.newInstance("IntValue", "Coins")
+    coins.Value = 321
+    coins.Parent = db
+    local gems = Mock.newInstance("IntValue", "Gems")
+    gems.Value = 4
+    gems.Parent = db
+
+    local changed = api.hub.api.autoconfigure()
+    assert(changed.coins == "PlayerData/Coins", "монеты: " .. tostring(changed.coins))
+    assert(changed.gems == "PlayerData/Gems", "гемы: " .. tostring(changed.gems))
+end)
+
+T.test("подписи хаба не читаются как баланс игры", function()
+    local api = bootRelease({ useRemotes = false, hudCoins = "1234", hudGems = "56" })
+    local hub = api.hub
+    -- В настройках есть поле «RemoteEvent/RemoteFunction для монет» с текстом GetCoins —
+    -- если парсер читает свои же окна, это испортит баланс.
+    hub.window.showTab("settings")
+    hub.ctx.refreshAll()
+    local coins, gems, source = hub.api.readBalance()
+    assert(source == "hud", "источник должен быть HUD игры: " .. tostring(source))
+    assert(coins == 1234, "монеты с HUD игры: " .. tostring(coins))
+    assert(gems == 56, "гемы с HUD игры: " .. tostring(gems))
+end)
+
+T.test("конфиг переживает перезапуск (пути валюты)", function()
+    local api = bootRelease({ useRemotes = false })
+    api.hub.config.ui.toggleKey = "F5"
+    api.hub.config.currency.leaderstats.coins = "PlayerData/Coins"
+    assert(api.hub.saveConfig(true), "конфиг записан")
+    assert(Mock.files["TDSHub/config.json"] ~= nil, "файл конфига создан")
+
+    local api2 = bootRelease({ useRemotes = false, files = Mock.files })
+    assert(api2.hub.config.ui.toggleKey == "F5", "клавиша восстановлена: " .. tostring(api2.hub.config.ui.toggleKey))
+    assert(api2.hub.config.currency.leaderstats.coins == "PlayerData/Coins", "путь монет восстановлен")
+end)
+
+T.test("тикеты читаются и отключаются переключателем", function()
+    local api = bootRelease({ coins = 100, gems = 5, tickets = 300 })
+    local snap = api.snapshot()
+    assert(snap.tickets == 300, "тикеты прочитаны: " .. tostring(snap.tickets))
+
+    -- Выключаем тикеты: читаться больше не должны.
+    api.hub.config.ui.useTickets = false
+    api.hub.state.ticketsKnown = false
+    Mock.balance.tickets = 999
+    api.hub.pollCurrency(true)
+    local snap2 = api.snapshot()
+    assert(snap2.ticketsKnown == false, "тикеты не читаются при выключенном переключателе")
+
+    -- Включаем обратно.
+    api.hub.config.ui.useTickets = true
+    api.hub.pollCurrency(true)
+    assert(api.snapshot().tickets == 999, "снова читаются: " .. tostring(api.snapshot().tickets))
+end)
+
+-- Инварианты вёрстки: у всех видимых элементов должны быть реальные размеры.
+-- Абсолютные размеры в пикселях: учитываем Scale относительно родителя.
+local function sizeOf(guiObject)
+    local size = guiObject.Size
+    if not size then
+        return 0, 0
+    end
+    local parentWidth, parentHeight = 0, 0
+    local parent = guiObject.Parent
+    if parent and parent.Size then
+        parentWidth, parentHeight = sizeOf(parent)
+    end
+    return size.X.Scale * parentWidth + size.X.Offset,
+        size.Y.Scale * parentHeight + size.Y.Offset
+end
+
+local function collectProblems(root, label)
+    local problems = {}
+    local function walk(node, inheritedVisible)
+        local visible = inheritedVisible
+        if node.Visible == false then
+            visible = false
+        end
+        if visible then
+            local className = node.ClassName
+            if className == "Frame" or className == "TextButton" or className == "TextLabel"
+                or className == "ScrollingFrame" or className == "TextBox" then
+                local w, h = sizeOf(node)
+                if h <= 1 and #node:GetChildren() > 2 then
+                    problems[#problems + 1] = string.format("%s: %s:%s высота %d", label, className, node.Name, h)
+                end
+            end
+        end
+        for _, child in ipairs(node:GetChildren()) do
+            walk(child, visible)
+        end
+    end
+    walk(root, true)
+    return problems
+end
+
+T.test("вёрстка: у видимых элементов есть размеры", function()
+    local api = bootRelease({})
+    local hub = api.hub
+    local problems = {}
+    for _, tab in ipairs({ { "farm", nil }, { "orders", "create" }, { "orders", "list" }, { "settings", nil } }) do
+        hub.window.showTab(tab[1])
+        if tab[2] then
+            hub.window.showSubTab(tab[2])
+        end
+        hub.ctx.refreshAll()
+        for _, item in ipairs(collectProblems(hub.window.gui, tab[1] .. ":" .. tostring(tab[2]))) do
+            problems[#problems + 1] = item
+        end
+    end
+    assert(#problems == 0, table.concat(problems, " | "))
+end)
+
+T.test("вёрстка: карточки «Фарм» видны на экране", function()
+    local api = bootRelease({})
+    local hub = api.hub
+    hub.window.showTab("farm")
+    local cards = {}
+    for _, node in ipairs(hub.window.gui:GetDescendants()) do
+        if node.ClassName == "Frame" and node.Visible ~= false then
+            local w, h = sizeOf(node)
+            local okParent = node.Parent and node.Parent.Visible ~= false
+            if okParent and w > 300 and h >= 140 then
+                cards[#cards + 1] = node
+            end
+        end
+    end
+    assert(#cards >= 3, "ожидались 3 карточки (баланс, фарм, настройки), найдено " .. tostring(#cards))
+end)
+
+T.test("HUD виден и показывает валюту", function()
+    local api = bootRelease({ coins = 1500, gems = 25, tickets = 40 })
+    local hub = api.hub
+    assert(hub.hud.gui ~= nil, "HUD создан")
+    assert(hub.hud.gui.Enabled ~= false, "HUD включён")
+    local texts = {}
+    for _, node in ipairs(hub.hud.gui:GetDescendants()) do
+        if node.ClassName == "TextLabel" and node.Text and node.Text ~= "" then
+            texts[node.Text] = true
+        end
+    end
+    assert(texts["1.5K"] or texts["1.50K"] or texts["1500"], "монеты в HUD: " .. table.concat((function()
+        local list = {}
+        for text in pairs(texts) do list[#list + 1] = text end
+        return list
+    end)(), ","))
+end)
+
+T.test("сворачивание в кнопку и обратно", function()
+    local api = bootRelease({})
+    local hub = api.hub
+    local window = hub.window
+    assert(window.root.Visible ~= false, "окно развёрнуто")
+    assert(window.bubble.Visible == false, "кнопка спрятана")
+
+    window.setMinimized(true)
+    assert(window.root.Visible == false, "окно скрыто")
+    assert(window.bubble.Visible == true, "кнопка показана")
+
+    window.setMinimized(false)
+    assert(window.root.Visible == true, "окно вернулось")
+    assert(window.bubble.Visible == false, "кнопка спрятана")
+end)
+
+T.test("кнопка-шарик не открывает окно после перетаскивания", function()
+    local api = bootRelease({})
+    local window = api.hub.window
+    window.setMinimized(true)
+    local bubble = window.bubble
+    local before = bubble.Position.X.Offset
+    bubble.InputBegan:Fire({ UserInputType = Enum.UserInputType.MouseButton1, Position = Vector2.new(10, 10) })
+    bubble.InputChanged:Fire({ UserInputType = Enum.UserInputType.MouseMovement, Position = Vector2.new(60, 40) })
+    Mock.services.UserInputService.InputChanged:Fire({ UserInputType = Enum.UserInputType.MouseMovement, Position = Vector2.new(60, 40) })
+    bubble.InputEnded:Fire({ UserInputType = Enum.UserInputType.MouseButton1, Position = Vector2.new(60, 40) })
+    bubble.MouseButton1Click:Fire()
+    assert(bubble.Position.X.Offset ~= before, "кнопка сдвинулась: " .. before .. " -> " .. bubble.Position.X.Offset)
+    assert(window.minimized == true, "после перетаскивания окно не открылось")
+
+    -- А обычный клик открывает.
+    bubble.InputBegan:Fire({ UserInputType = Enum.UserInputType.MouseButton1, Position = Vector2.new(10, 10) })
+    bubble.InputEnded:Fire({ UserInputType = Enum.UserInputType.MouseButton1, Position = Vector2.new(10, 10) })
+    bubble.MouseButton1Click:Fire()
+    assert(window.minimized == false, "клик развернул окно")
+end)
+
+T.test("окно перетаскивается за шапку", function()
+    local api = bootRelease({})
+    local window = api.hub.window
+    local handle = nil
+    -- Ручка перетаскивания — прямой потомок шапки (шапка сама лежит в root).
+    for _, child in ipairs(window.root:GetDescendants()) do
+        if child.ClassName == "TextButton" and child.Text == "" and child.Parent
+            and child.Parent.Parent == window.root then
+            handle = child
+        end
+    end
+    assert(handle, "нашлась ручка перетаскивания")
+    local startX = window.root.Position.X.Offset
+    handle.InputBegan:Fire({ UserInputType = Enum.UserInputType.MouseButton1, Position = Vector2.new(100, 100) })
+    Mock.services.UserInputService.InputChanged:Fire({
+        UserInputType = Enum.UserInputType.MouseMovement,
+        Position = Vector2.new(180, 160),
+    })
+    assert(window.root.Position.X.Offset == startX + 80,
+        string.format("окно сдвинулось по X: %s -> %s (ручка %s)", tostring(startX),
+            tostring(window.root.Position.X.Offset), tostring(handle and handle.Name)))
+    handle.InputEnded:Fire({ UserInputType = Enum.UserInputType.MouseButton1, Position = Vector2.new(180, 160) })
+end)
+
+T.test("кнопки в «Фарм» действительно срабатывают", function()
+    local api = bootRelease({})
+    local hub = api.hub
+    hub.window.showTab("farm")
+    local buttons = {}
+    for _, node in ipairs(hub.window.gui:GetDescendants()) do
+        if node.ClassName == "TextButton" and node.Text ~= "" and node.Visible ~= false then
+            buttons[node.Text] = node
+        end
+    end
+    assert(buttons["Обновить баланс"], "кнопка обновления есть")
+    buttons["Обновить баланс"].MouseButton1Click:Fire()
+    assert(buttons["Играть сейчас"], "кнопка игры есть")
+    buttons["Играть сейчас"].MouseButton1Click:Fire()
+    assert(buttons["Свернуть в кнопку"], "кнопка сворачивания есть")
+    buttons["Свернуть в кнопку"].MouseButton1Click:Fire()
+    assert(hub.window.minimized, "окно свернулось по кнопке")
+end)
+
+T.test("переключатель тикетов в «Фарм» меняет настройку", function()
+    local api = bootRelease({ tickets = 5 })
+    local hub = api.hub
+    hub.window.showTab("farm")
+    local toggleButton = nil
+    for _, node in ipairs(hub.window.gui:GetDescendants()) do
+        if node.ClassName == "TextButton" and node.Text == "" and node.Parent
+            and node.Parent.ClassName == "Frame" and node.Parent.Parent
+            and node.Parent.Parent.ClassName == "Frame" then
+            -- ищем строку с подписью «Использовать тикеты»
+            for _, label in ipairs(node.Parent:GetChildren()) do
+                if label.ClassName == "TextLabel" and label.Text == "Использовать тикеты" then
+                    toggleButton = node
+                end
+            end
+        end
+    end
+    assert(toggleButton, "переключатель найден")
+    local before = hub.config.ui.useTickets
+    toggleButton.MouseButton1Click:Fire()
+    assert(hub.config.ui.useTickets == not before, "настройка переключилась")
+end)
+
+T.test("заказ в уровнях: игра засчитывается как +1", function()
+    local api = bootRelease({ coins = 0, gems = 0, placeId = 111, gameName = "TDS Lobby" })
+    local hub = api.hub
+    local order = api.createOrder({ name = "уровни", levelsBefore = 10, levelsGoal = 2 })
+    assert(order, "заказ создан")
+    api.acceptOrder(order.id)
+
+    game.PlaceId = 3260590327
+    game.Name = "Tower Defense Simulator"
+    hub.onPlaceChanged()      -- вход в матч
+    hub.pollCurrency(true)
+    game.PlaceId = 111
+    game.Name = "TDS Lobby"
+    hub.onPlaceChanged()      -- возврат в лобби => +1 игра
+    assert(order.levelsEarned == 1, "засчитана игра: " .. tostring(order.levelsEarned))
+
+    game.PlaceId = 3260590327
+    game.Name = "Tower Defense Simulator"
+    hub.onPlaceChanged()
+    hub.pollCurrency(true)   -- лобби -> матч начинает новую игровую сессию
+    game.PlaceId = 111
+    game.Name = "TDS Lobby"
+    hub.onPlaceChanged()
+    assert(order.levelsEarned == 2, "две игры: " .. tostring(order.levelsEarned))
+    assert(order.status == "done", "две игры закрыли заказ: " .. tostring(order.status))
+end)
+
+-- Запуск ---------------------------------------------------------------------
+local failed = 0
+out("\n== Дымовой тест (мок Roblox) ==")
+for _, case in ipairs(tests) do
+    local ok, err = pcall(case.fn)
+    if ok then
+        out("  ok   " .. case.name)
+    else
+        failed = failed + 1
+        out("  FAIL " .. case.name .. "\n       " .. tostring(err))
+    end
+end
+out(string.format("-- smoke: %d ok, %d fail", #tests - failed, failed))
+if failed > 0 then
+    os.exit(1)
+end
