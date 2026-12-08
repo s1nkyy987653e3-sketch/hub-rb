@@ -51,6 +51,7 @@ Api.new = function(env)
             runService = service("RunService"),
             marketplace = service("MarketplaceService"),
             userInput = service("UserInputService"),
+            teleportService = service("TeleportService"),
         }
     end
 
@@ -121,6 +122,31 @@ Api.new = function(env)
         return current
     end
     self.resolvePath = resolvePath
+
+    -- Свои окна (HUD, меню, уведомления) не должны попадать в парсинг баланса.
+    local OWN_GUI_PREFIX = "TDSHub"
+    local function isOwnGui(instance)
+        local current = instance
+        local guard = 0
+        while current and guard < 12 do
+            guard = guard + 1
+            local ok, name = pcall(function()
+                return current.Name
+            end)
+            if ok and type(name) == "string" and name:sub(1, #OWN_GUI_PREFIX) == OWN_GUI_PREFIX then
+                return true
+            end
+            local fine, parent = pcall(function()
+                return current.Parent
+            end)
+            if not fine then
+                break
+            end
+            current = parent
+        end
+        return false
+    end
+
 
     local function valueOf(instance)
         if instance == nil then
@@ -284,28 +310,161 @@ Api.new = function(env)
     end
 
 
-    -- Свои окна (HUD, меню, уведомления) не должны попадать в парсинг баланса.
-    local OWN_GUI_PREFIX = "TDSHub"
-    local function isOwnGui(instance)
-        local current = instance
-        local guard = 0
-        while current and guard < 12 do
-            guard = guard + 1
-            local ok, name = pcall(function()
-                return current.Name
-            end)
-            if ok and type(name) == "string" and name:sub(1, #OWN_GUI_PREFIX) == OWN_GUI_PREFIX then
+    -- ======================================================================
+    -- Умный поиск валюты по данным игры
+    --
+    -- Игра часто не отдаёт баланс по одному фиксированному пути: у TDS это
+    -- может быть Player.Profile.Gems, Player.Leaderstats.Coins, папка в
+    -- ReplicatedStorage и т.п. Поэтому один раз обходим известные корни,
+    -- запоминаем реальные пути найденных чисел и потом читаем только их.
+    -- ======================================================================
+    local CURRENCY_KEYWORDS = {
+        coins = { "coin", "cash", "money", "монет", "деньг" },
+        gems = { "gem", "diamond", "crystal", "гем", "алмаз" },
+        tickets = { "ticket", "тикет", "билет" },
+    }
+
+    local function nameMatches(text, kind)
+        local lowered = tostring(text or ""):lower()
+        for _, word in ipairs(CURRENCY_KEYWORDS[kind] or {}) do
+            if lowered:find(word, 1, true) then
                 return true
             end
-            local fine, parent = pcall(function()
-                return current.Parent
-            end)
-            if not fine then
-                break
-            end
-            current = parent
         end
         return false
+    end
+
+    -- Из «Gems», «GemsValue», «gems_amount» делаем ключ для поиска.
+    local function scoreName(text, kind)
+        local lowered = tostring(text or ""):lower()
+        if lowered == kind:sub(1, #lowered) and lowered ~= "" then
+            return 3
+        end
+        if nameMatches(lowered, kind) then
+            return 2
+        end
+        return 0
+    end
+
+    local function scanRoot(root, kind, out, rootName)
+        if root == nil then
+            return
+        end
+        local ok, descendants = pcall(function()
+            return root:GetDescendants()
+        end)
+        if not ok then
+            return
+        end
+        for _, instance in ipairs(descendants) do
+            local fineClass, className = pcall(function()
+                return instance.ClassName
+            end)
+            if fineClass and (className == "IntValue" or className == "NumberValue"
+                or className == "StringValue")
+                and not isOwnGui(instance) then
+                local fineName, name = pcall(function()
+                    return instance.Name
+                end)
+                if fineName then
+                    local score = scoreName(name, kind)
+                    if score > 0 then
+                        local fineValue, value = pcall(function()
+                            return instance.Value
+                        end)
+                        local numeric = tonumber(fineValue and value or nil)
+                        if numeric ~= nil then
+                            out[#out + 1] = {
+                                instance = instance,
+                                value = numeric,
+                                score = score,
+                                path = rootName .. "/" .. tostring(name),
+                            }
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    -- Ищем числа-кандидаты в игроке, его папках и ReplicatedStorage.
+    function self.findCurrencyValues(kind)
+        local out = {}
+        local player = self.localPlayer()
+        if player then
+            scanRoot(player, kind, out, "Player")
+        end
+        local replicated = service("ReplicatedStorage")
+        if replicated then
+            scanRoot(replicated, kind, out, "ReplicatedStorage")
+        end
+        table.sort(out, function(a, b)
+            if a.score ~= b.score then
+                return a.score > b.score
+            end
+            return a.value > b.value
+        end)
+        return out
+    end
+
+    local scannedAt = 0
+    local scannedPaths = { coins = nil, gems = nil, tickets = nil }
+
+    -- Пересобрать кэш путей (дорого, поэтому не чаще раза в 10 секунд).
+    function self.refreshCurrencyPaths(force)
+        local now = Util.now()
+        if not force and now - scannedAt < 10 then
+            return scannedPaths
+        end
+        scannedAt = now
+        for _, kind in ipairs({ "coins", "gems", "tickets" }) do
+            local found = self.findCurrencyValues(kind)
+            local first = found[1]
+            if first and first.score >= 2 then
+                scannedPaths[kind] = first
+            end
+        end
+        return scannedPaths
+    end
+
+    function self.currencyPaths()
+        return scannedPaths
+    end
+
+    local function readFromGameData()
+        -- Сначала профиль TDS (Player.Profile.<...>), затем общий поиск.
+        local spec = Config.currency.profiles or {}
+        local folders = spec.folders or { "Profile", "PlayerStats", "Data", "Stats" }
+        local player = self.localPlayer()
+        if player then
+            for _, folderName in ipairs(folders) do
+                local folder = resolvePath(player, folderName)
+                if folder then
+                    local coins = readFromPlayerPath(folderName .. "/Coins")
+                        or readFromPlayerPath(folderName .. "/Cash")
+                    local gems = readFromPlayerPath(folderName .. "/Gems")
+                        or readFromPlayerPath(folderName .. "/Diamonds")
+                    local tickets = nil
+                    if Config.ui and Config.ui.useTickets then
+                        tickets = readFromPlayerPath(folderName .. "/Tickets")
+                    end
+                    if coins ~= nil or gems ~= nil then
+                        return coins, gems, "profile:" .. folderName, tickets
+                    end
+                end
+            end
+        end
+        local paths = self.refreshCurrencyPaths(false)
+        local coins = paths.coins and valueOf(paths.coins.instance) or nil
+        local gems = paths.gems and valueOf(paths.gems.instance) or nil
+        local tickets = nil
+        if Config.ui and Config.ui.useTickets then
+            tickets = paths.tickets and valueOf(paths.tickets.instance) or nil
+        end
+        if coins == nil and gems == nil and tickets == nil then
+            return nil
+        end
+        return coins, gems, "game", tickets
     end
 
     -- HUD: ищем текст с числом рядом со словом coins/gems ------------------------
@@ -399,6 +558,8 @@ Api.new = function(env)
                     return readFromRemotes()
                 elseif source == "leaderstats" or source == "playerstats" then
                     return readFromPlayerFolders()
+                elseif source == "game" then
+                    return readFromGameData()
                 elseif source == "ui" then
                     return readFromGui()
                 elseif source == "custom" and type(Config.currency.custom) == "function" then

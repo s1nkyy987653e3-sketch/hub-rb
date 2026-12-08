@@ -7,7 +7,7 @@ function Config.defaults()
         -- Сколько монет/гемов читать -------------------------------------------------
         currency = {
             -- Способы по порядку: remotes -> playerstats -> leaderstats -> ui -> cache.
-            sources = { "remotes", "leaderstats", "playerstats", "ui" },
+            sources = { "remotes", "game", "leaderstats", "playerstats", "ui" },
             remotes = {
                 -- Имя RemoteEvent/RemoteFunction с балансом. Пути можно указать через точку:
                 -- "ReplicatedStorage/Remotes/GetBalance" или "GetBalance".
@@ -36,6 +36,10 @@ function Config.defaults()
                 gems = "PlayerStats/Gems",
                 tickets = "PlayerStats/Tickets",
             },
+            -- TDS-подобные профили: числа лежат вроде Player.Profile.Gems.
+            profiles = {
+                folders = { "Profile", "PlayerStats", "Data", "Stats", "PlayerData", "Save" },
+            },
             -- Резервный вариант: ищем числа в тексте HUD игры по ключевым словам.
             ui = {
                 coins = "coins",
@@ -52,12 +56,14 @@ function Config.defaults()
         places = {
             -- PlaceId лобби и самой игры. Оставь 0, чтобы определять по ключевым словам.
             lobbyPlaceIds = { 0 },
-            gamePlaceIds = { 0 },
+            gamePlaceIds = { 3260590327 },
             -- Ключевые слова: если в названии места они есть — это лобби / игра.
             lobbyKeywords = { "lobby", "hub", "menu", "lounge" },
             gameKeywords = { "tds", "tower", "defense", "match", "wave" },
             -- Имена кнопок в лобби, которые хаб нажимает для входа в игру.
-            playButtonNames = { "Play", "PlayButton", "Start", "StartGame", "Solo", "TowerDefense" },
+            playButtonNames = { "Play", "PlayButton", "Start", "StartGame", "Solo", "TowerDefense", "Играть" },
+            -- Какой режим выбирать перед нажатием Play (TDS: Normal/Hard/Molten/Fallen).
+            modeName = "Normal",
             -- Авто-вход в матч из лобби (можно выключить в UI).
             autoPlay = false,
             -- Если авто-определение ошибается: "auto" | "game" | "lobby".

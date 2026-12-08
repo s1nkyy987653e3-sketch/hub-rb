@@ -98,16 +98,14 @@ SettingsUI.new = function(env)
 
         -- ВАЛЮТА --------------------------------------------------------------
         local currencyCard = widgets.card(scroll, {
-            Size = UDim2.new(1, 0, 0, 440),
+            Size = UDim2.new(1, 0, 0, 470),
             Position = UDim2.new(0, 0, 0, 178),
         })
         cardTitle("ВАЛЮТА", 8)
-        widgets.label(currencyCard, "Хаб не угадывает внутренние имена игры: пути берутся отсюда. Нажми «Найти баланс автоматически» — диагностика покажет найденные числа и ремуты.", {
-            Size = UDim2.new(1, -24, 0, 26),
+        widgets.hint(currencyCard, "Пути берутся отсюда. «Найти баланс автоматически» покажет, откуда игра реально отдаёт числа.", {
+            Size = UDim2.new(1, -24, 0, 0),
             Position = UDim2.new(0, 12, 0, 24),
-            TextWrapped = true,
-            TextColor3 = theme.muted,
-            TextSize = 9,
+            TextSize = 10,
         })
 
         local scanButton = widgets.button(currencyCard, "Найти баланс автоматически", {
@@ -252,18 +250,16 @@ SettingsUI.new = function(env)
             ctx.saveConfig(true)
             ctx.notify("Конфиг сохранён", "success")
         end)
-        widgets.label(currencyCard, "Если ремут возвращает таблицу, хаб возьмёт из неё поле coins/gems/tickets. Пока путь не указан, работает распознавание чисел на HUD игры.", {
-            Size = UDim2.new(1, -24, 0, 26),
+        widgets.hint(currencyCard, "Если ремут вернёт таблицу, хаб возьмёт поле coins/gems/tickets. Без путей работает распознавание чисел на HUD игры.", {
+            Size = UDim2.new(1, -24, 0, 0),
             Position = UDim2.new(0, 12, 0, 366),
-            TextWrapped = true,
-            TextColor3 = theme.muted,
-            TextSize = 9,
+            TextSize = 10,
         })
 
         -- АВТО-ЗАГРУЗКА -------------------------------------------------------
         local placeCard = widgets.card(scroll, {
-            Size = UDim2.new(1, 0, 0, 258),
-            Position = UDim2.new(0, 0, 0, 628),
+            Size = UDim2.new(1, 0, 0, 306),
+            Position = UDim2.new(0, 0, 0, 658),
         })
         cardTitle("АВТО-ЗАГРУЗКА И МЕСТО", 8)
         local autoReload = widgets.toggle(placeCard, "Поднимать хаб после телепорта",
@@ -349,18 +345,50 @@ SettingsUI.new = function(env)
                 ctx.saveConfig()
             end
         end)
-        widgets.label(placeCard, "Если хаб не поднимается сам — экзекьютор не поддерживает queue_on_teleport: запусти скрипт заново после перехода в матч.", {
-            Size = UDim2.new(1, -24, 0, 26),
+        widgets.label(placeCard, "Режим, который выбирать перед Play", {
+            Size = UDim2.new(0.5, -18, 0, 12),
             Position = UDim2.new(0, 12, 0, 194),
-            TextWrapped = true,
             TextColor3 = theme.muted,
-            TextSize = 9,
+            TextSize = 10,
+        })
+        local modeField = widgets.textBox(placeCard, "Normal", {
+            Size = UDim2.new(0.5, -18, 0, 24),
+            Position = UDim2.new(0, 12, 0, 208),
+            Text = ctx.config.places.modeName or "Normal",
+        })
+        modeField.FocusLost:Connect(function()
+            local value = tostring(modeField.Text):gsub("^%s+", ""):gsub("%s+$", "")
+            if value ~= "" then
+                ctx.config.places.modeName = value
+                ctx.saveConfig()
+            end
+        end)
+        local findButtons = widgets.button(placeCard, "Показать кнопки игры", {
+            BackgroundColor3 = theme.panelAlt,
+            Size = UDim2.new(0.5, -18, 0, 24),
+            Position = UDim2.new(0.5, 6, 0, 208),
+            TextSize = 10,
+        })
+        findButtons.MouseButton1Click:Connect(function()
+            local ok, lines = pcall(function()
+                return ctx.lobby.describeButtons(14)
+            end)
+            if not ok or not lines or #lines == 0 then
+                ctx.notify("Кнопки не найдены — открой лобби игры", "warn")
+                return
+            end
+            self.showScan(ctx, { numbers = {}, remotes = {}, hud = {} }, lines)
+        end)
+        widgets.hint(placeCard, "Вход в игру: хаб нажимает режим, потом «Play», а в матче — «Готов». Если кнопки названы иначе — посмотри их список выше и впиши имя.", {
+            Size = UDim2.new(1, -24, 0, 0),
+            Position = UDim2.new(0, 12, 0, 238),
+            TextSize = 10,
         })
 
         -- ДАННЫЕ --------------------------------------------------------------
         local dataCard = widgets.card(scroll, {
-            Size = UDim2.new(1, 0, 0, 132),
-            Position = UDim2.new(0, 0, 0, 896),
+            Size = UDim2.new(1, 0, 0, 140),
+            Position = UDim2.new(0, 0, 0, 974),
         })
         cardTitle("ДАННЫЕ", 8)
         self.refs.accountRow = widgets.label(dataCard, "аккаунт: —", {
@@ -396,15 +424,13 @@ SettingsUI.new = function(env)
             ctx.notify("Статистика сброшена", "info")
             ctx.refreshAll()
         end)
-        widgets.label(dataCard, "Заказы хранятся по аккаунту (UserId) и переживают перезапуск Roblox и смену аккаунта.", {
-            Size = UDim2.new(1, -24, 0, 24),
+        widgets.hint(dataCard, "Заказы хранятся по аккаунту (UserId) и переживают перезапуск Roblox и смену аккаунта.", {
+            Size = UDim2.new(1, -24, 0, 0),
             Position = UDim2.new(0, 12, 0, 94),
-            TextWrapped = true,
-            TextColor3 = theme.muted,
-            TextSize = 9,
+            TextSize = 10,
         })
 
-        scroll.CanvasSize = UDim2.new(0, 0, 0, 1040)
+        scroll.CanvasSize = UDim2.new(0, 0, 0, 1130)
         return scroll
     end
 

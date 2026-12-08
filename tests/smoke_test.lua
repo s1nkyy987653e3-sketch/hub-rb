@@ -704,6 +704,144 @@ T.test("высота окна вмещает контент вкладок", fun
     assert(scroll.Size.Y.Scale == 1, "скролл занимает всю высоту страницы")
 end)
 
+-- Гемы и тикеты: раньше читались только монеты, потому что игра не отдаёт их
+-- по фиксированному пути. Теперь есть поиск по профилю игрока.
+T.test("гемы и тикеты читаются из профиля игрока", function()
+    local api = bootRelease({ coins = 0, gems = 0 })
+    local hub = api.hub
+    hub.config.currency.sources = { "game" }
+    hub.config.currency.remotes.coins = ""
+    hub.config.currency.remotes.gems = ""
+    hub.config.currency.remotes.tickets = ""
+
+    local profile = Mock.newInstance("Folder", "Profile")
+    profile.Parent = Mock.player
+    for _, pair in ipairs({ { "Coins", 98765 }, { "Gems", 1234 }, { "Tickets", 7 } }) do
+        local value = Mock.newInstance("IntValue", pair[1])
+        value.Value = pair[2]
+        value.Parent = profile
+    end
+
+    local coins, gems, source, _, tickets = hub.api.readBalance()
+    assert(coins == 98765, "монеты: " .. tostring(coins))
+    assert(gems == 1234, "гемы: " .. tostring(gems))
+    assert(tickets == 7, "тикеты: " .. tostring(tickets))
+    assert(tostring(source):find("profile") or tostring(source):find("game"),
+        "источник осмысленный: " .. tostring(source))
+end)
+
+T.test("валюта находится и без папки Profile", function()
+    local api = bootRelease({ coins = 0, gems = 0 })
+    local hub = api.hub
+    hub.config.currency.sources = { "game" }
+    hub.config.currency.remotes.coins = ""
+    hub.config.currency.remotes.gems = ""
+    hub.config.currency.remotes.tickets = ""
+
+    local folder = Mock.newInstance("Folder", "PlayerData")
+    folder.Parent = Mock.player
+    for _, pair in ipairs({ { "Cash", 555 }, { "Diamonds", 42 } }) do
+        local value = Mock.newInstance("IntValue", pair[1])
+        value.Value = pair[2]
+        value.Parent = folder
+    end
+    local coins, gems = hub.api.readBalance()
+    assert(coins == 555, "монеты (Cash): " .. tostring(coins))
+    assert(gems == 42, "гемы (Diamonds): " .. tostring(gems))
+end)
+
+T.test("вход в игру нажимает режим и Play", function()
+    local api = bootRelease({ placeId = 111, gameName = "TDS Lobby" })
+    local hub = api.hub
+    local playerGui = Mock.playerGui
+
+    local presses = {}
+    local mode = Mock.newInstance("TextButton", "NormalButton")
+    mode.Text = "Normal"
+    mode.Parent = playerGui
+    mode.MouseButton1Click:Connect(function()
+        presses[#presses + 1] = "mode"
+    end)
+    local play = Mock.newInstance("TextButton", "PlayButton")
+    play.Text = "Play"
+    play.Parent = playerGui
+    play.MouseButton1Click:Connect(function()
+        presses[#presses + 1] = "play"
+    end)
+
+    local ok = hub.autoplay.tryPlay(true)
+    assert(ok, "вход выполнен")
+    assert(#presses >= 2, "нажаты две кнопки: " .. table.concat(presses, ","))
+    assert(presses[1] == "mode", "сначала режим: " .. table.concat(presses, ","))
+    assert(presses[2] == "play", "потом Play: " .. table.concat(presses, ","))
+end)
+
+T.test("в матче кнопка «в игру» нажимает Ready", function()
+    local api = bootRelease({ placeId = 3260590327, gameName = "Tower Defense Simulator" })
+    local hub = api.hub
+    local playerGui = Mock.playerGui
+    local pressed = false
+    local ready = Mock.newInstance("TextButton", "ReadyButton")
+    ready.Text = "Ready"
+    ready.Parent = playerGui
+    ready.MouseButton1Click:Connect(function()
+        pressed = true
+    end)
+    local ok, reason = hub.autoplay.tryPlay(true)
+    assert(pressed, "Ready нажат (" .. tostring(reason) .. ")")
+end)
+
+-- После жалобы «в настройках текст накладывается друг на друга»
+T.test("в настройках текст не наезжает на другие элементы", function()
+    local api = bootRelease({})
+    api.hub.window.showTab("settings")
+    local items = {}
+    local function walk(node, pw, ph, ox, oy)
+        for _, child in ipairs(node:GetChildren()) do
+            local cn = child.ClassName
+            if cn == "Frame" or cn == "TextLabel" or cn == "TextBox" or cn == "TextButton" then
+                local w = child.Size.X.Offset + child.Size.X.Scale * pw
+                local h = child.Size.Y.Offset + child.Size.Y.Scale * ph
+                local x = ox + child.Position.X.Offset + child.Position.X.Scale * pw
+                local y = oy + child.Position.Y.Offset + child.Position.Y.Scale * ph
+                items[#items + 1] = { cn = cn, text = child.Text or "", x = x, y = y, w = w, h = h }
+                walk(child, w, h, x, y)
+            end
+        end
+    end
+    walk(api.hub.window.pages.settings, 412, 424, 0, 0)
+
+    local problems = {}
+    for i, a in ipairs(items) do
+        if (a.cn == "TextLabel" or a.cn == "TextBox") and a.text ~= "" and a.h > 0 then
+            for j, b in ipairs(items) do
+                if i ~= j and (b.cn == "Frame" or b.cn == "TextBox" or b.cn == "TextButton") and b.h > 0 then
+                    local overlapX = math.min(a.x + a.w, b.x + b.w) - math.max(a.x, b.x)
+                    local overlapY = math.min(a.y + a.h, b.y + b.h) - math.max(a.y, b.y)
+                    if overlapX > 2 and overlapY > 2 then
+                        problems[#problems + 1] = string.format("'%s' на %s", a.text, b.cn)
+                    end
+                end
+            end
+        end
+    end
+    assert(#problems == 0, "наложения: " .. table.concat(problems, "; ", 1, math.min(#problems, 4)))
+end)
+
+T.test("подсказки получают высоту под текст", function()
+    local api = bootRelease({})
+    local window = api.hub.window
+    window.showTab("settings")
+    local hints = 0
+    for _, node in ipairs(window.pages.settings:GetDescendants()) do
+        if node.ClassName == "TextLabel" and node.TextWrapped and #tostring(node.Text) > 60 then
+            hints = hints + 1
+            assert(node.Size.Y.Offset >= 24, "у подсказки есть высота: " .. node.Size.Y.Offset)
+        end
+    end
+    assert(hints >= 3, "многострочных подсказок: " .. hints)
+end)
+
 -- Запуск ---------------------------------------------------------------------
 local failed = 0
 out("\n== Дымовой тест (мок Roblox) ==")
