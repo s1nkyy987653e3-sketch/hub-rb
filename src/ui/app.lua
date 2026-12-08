@@ -298,6 +298,7 @@ App.new = function(env)
             end
         end
         self.ctx = ctx
+        self.widgets = widgets
 
         local autoplay = AutoPlayModule.new({ util = Util, config = config, lobby = LobbyModule.new({ util = Util, config = config, api = api }) })
         self.autoplay = autoplay
@@ -565,7 +566,7 @@ App.new = function(env)
         self.loadProfile = loadProfile
 
         if env.autoStart ~= false then
-            local ok, err = pcall(self.start)
+            local ok, err = pcall(self.start, self)
             if not ok then
                 Util.warn("ошибка запуска: %s", tostring(err))
                 notify.error("Ошибка запуска: " .. tostring(err))

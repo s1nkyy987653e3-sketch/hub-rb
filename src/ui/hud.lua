@@ -98,6 +98,8 @@ Hud.new = function(env)
             Position = UDim2.new(0, 16, 0, 16),
         })
         widgets.corner(panel, theme.radius)
+        self.panel = panel
+        self.root = panel
         widgets.stroke(panel, theme.stroke, 1)
         panelDraggable(panel)
 
@@ -158,8 +160,7 @@ Hud.new = function(env)
         })
 
         self.progress = widgets.progress(panel, 0, theme.accent)
-        self.progress.Size = UDim2.new(1, -20, 0, 6)
-        self.progress.Position = UDim2.new(0, 10, 0, 130)
+        self.progress.setSize(UDim2.new(1, -20, 0, 6), UDim2.new(0, 10, 0, 130))
 
         local openButton = widgets.button(panel, "Открыть меню  [RShift]", {
             BackgroundColor3 = theme.accent,
@@ -201,7 +202,7 @@ Hud.new = function(env)
 
     -- Обновление данных на экране.
     function self.update(state, tracker, orderInfo)
-        if not self.gui then
+        if not self.gui or not state then
             return
         end
         local snap = state.snapshot and state:snapshot() or state

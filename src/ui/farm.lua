@@ -53,9 +53,11 @@ FarmTab.new = function(env)
         })
         widgets.cardTitle(balanceCard, "БАЛАНС")
         self.refs.balanceChip = widgets.chip(balanceCard, "—", theme.panelAlt)
-        self.refs.balanceChip.Size = UDim2.new(0, 84, 0, 18)
-        self.refs.balanceChip.Position = UDim2.new(1, -96, 0, 7)
-        self.refs.balanceChip.TextXAlignment = Enum.TextXAlignment.Center
+        widgets.set(self.refs.balanceChip.frame, {
+            Size = UDim2.new(0, 84, 0, 18),
+            Position = UDim2.new(1, -96, 0, 7),
+            TextXAlignment = Enum.TextXAlignment.Center,
+        })
 
         local moneyRow = widgets.frame(balanceCard, {
             BackgroundTransparency = 1,
@@ -152,7 +154,7 @@ FarmTab.new = function(env)
         })
         widgets.cardTitle(optionsCard, "НАСТРОЙКИ ФАРМА")
 
-        self.refs.tickets = widgets.toggle(optionsCard, "Использовать тикеты", ctx.config.ui.useTickets, function(value)
+        self.refs.ticketsControl = widgets.toggle(optionsCard, "Использовать тикеты", ctx.config.ui.useTickets, function(value)
             ctx.config.ui.useTickets = value
             ctx.saveConfig()
             if not value then
@@ -161,22 +163,28 @@ FarmTab.new = function(env)
             ctx.refreshNow()
             ctx.notify("Тикеты: " .. (value and "учитываются" or "не используются"), "warn")
         end)
-        self.refs.tickets.Position = UDim2.new(0, 12, 0, 28)
-        self.refs.tickets.Size = UDim2.new(1, -24, 0, 34)
+        widgets.set(self.refs.ticketsControl.frame, {
+            Position = UDim2.new(0, 12, 0, 28),
+            Size = UDim2.new(1, -24, 0, 34),
+        })
 
-        self.refs.autoPlay = widgets.toggle(optionsCard, "Авто-вход в матч из лобби", ctx.config.autoplay.enabled, function(value)
+        self.refs.autoPlayControl = widgets.toggle(optionsCard, "Авто-вход в матч из лобби", ctx.config.autoplay.enabled, function(value)
             ctx.config.autoplay.enabled = value
             ctx.saveConfig()
         end)
-        self.refs.autoPlay.Position = UDim2.new(0, 12, 0, 66)
-        self.refs.autoPlay.Size = UDim2.new(1, -24, 0, 34)
+        widgets.set(self.refs.autoPlayControl.frame, {
+            Position = UDim2.new(0, 12, 0, 66),
+            Size = UDim2.new(1, -24, 0, 34),
+        })
 
-        self.refs.autoAccept = widgets.toggle(optionsCard, "Авто-принятие заказа", ctx.config.autoplay.autoAcceptOrders, function(value)
+        self.refs.autoAcceptControl = widgets.toggle(optionsCard, "Авто-принятие заказа", ctx.config.autoplay.autoAcceptOrders, function(value)
             ctx.config.autoplay.autoAcceptOrders = value
             ctx.saveConfig()
         end)
-        self.refs.autoAccept.Position = UDim2.new(0, 12, 0, 104)
-        self.refs.autoAccept.Size = UDim2.new(1, -24, 0, 34)
+        widgets.set(self.refs.autoAcceptControl.frame, {
+            Position = UDim2.new(0, 12, 0, 104),
+            Size = UDim2.new(1, -24, 0, 34),
+        })
 
         local playNow = widgets.button(optionsCard, "Играть сейчас", {
             BackgroundColor3 = theme.accent,
@@ -218,6 +226,9 @@ FarmTab.new = function(env)
     end
 
     function self.update(state, tracker)
+        if not state or not self.ctx then
+            return
+        end
         local refs = self.refs
         if not refs.coins then
             return
@@ -235,8 +246,8 @@ FarmTab.new = function(env)
             and ("тикеты · " .. Util.shortNumber(snap.tickets))
             or "тикеты · нет данных"
 
-        refs.balanceChip.Text = snap.placeKind == "game" and "в матче"
-            or (snap.placeKind == "lobby" and "в лобби" or "место ?")
+        refs.balanceChip.setText(snap.placeKind == "game" and "в матче"
+            or (snap.placeKind == "lobby" and "в лобби" or "место ?"))
         refs.balanceChip.setColor(snap.placeKind == "game" and theme.greenDark
             or (snap.placeKind == "lobby" and Color3.fromRGB(90, 70, 20) or theme.panelAlt))
         refs.source.Text = "источник: " .. tostring(snap.currencySource or "—")
@@ -255,8 +266,8 @@ FarmTab.new = function(env)
         refs.gemsPerHour.setValue(Util.shortNumber(stats.perHourGems))
         refs.games.setValue(tostring(stats.gamesTotal))
         refs.session.setValue(Util.shortNumber(stats.coinsTotal) .. " / " .. Util.shortNumber(stats.gemsTotal))
-        if refs.tickets.setValue then
-            refs.tickets.setValue(useTickets)
+        if refs.ticketsControl and refs.ticketsControl.setValue then
+            refs.ticketsControl.setValue(useTickets)
         end
     end
 

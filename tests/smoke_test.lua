@@ -4,6 +4,25 @@ local Mock = dofile("tests/mock_roblox.lua")
 -- Мок перехватывает print ради проверки логов, поэтому запоминаем настоящий.
 local out = print
 
+-- Хаб пишет предупреждения через Util.warn; в тестах считаем любое предупреждение
+-- о свойствах/размерах провалом, иначе баги вроде «пустых вкладок» проходят молча.
+local warnings = {}
+local function captureWarnings(Util)
+    if Util and Util.warn and not Util._captured then
+        local original = Util.warn
+        Util._captured = true
+        Util.warn = function(fmt, ...)
+            local text = tostring(fmt)
+            if select("#", ...) > 0 then
+                local ok, formatted = pcall(string.format, text, ...)
+                text = ok and formatted or (text .. " " .. tostring((...)))
+            end
+            warnings[#warnings + 1] = text
+            return original(fmt, ...)
+        end
+    end
+end
+
 local T = {}
 local tests = {}
 T.test = function(name, fn)
@@ -19,6 +38,7 @@ end)()
 
 local function bootRelease(options)
     options = options or {}
+    warnings = {}
     -- Ремуты по умолчанию лежат в ReplicatedStorage/Remotes/...
     if options.remotesFolder then
         options.currencyRemotes = options.remotesFolder
@@ -30,7 +50,14 @@ local function bootRelease(options)
     if not ok then
         error("релиз упал при запуске: " .. tostring(err), 0)
     end
-    return Mock.genv.TDSHub
+    local api = Mock.genv.TDSHub
+    -- перехват ставим и на таблицу модуля (Util.warn ищется динамически),
+    -- и на живые ссылки внутри собранного UI
+    captureWarnings(Mock.genv.TDSHubUtil or (api and api.hub and api.hub.widgets and api.hub.widgets.util))
+    if api and api.hub and api.hub.widgets then
+        captureWarnings(api.hub.widgets.util)
+    end
+    return api
 end
 
 T.test("релиз запускается и создаёт окно, HUD и API", function()
@@ -534,6 +561,147 @@ T.test("заказ в уровнях: игра засчитывается как
     hub.onPlaceChanged()
     assert(order.levelsEarned == 2, "две игры: " .. tostring(order.levelsEarned))
     assert(order.status == "done", "две игры закрыли заказ: " .. tostring(order.status))
+end)
+
+-- Каждая вкладка должна быть наполнена: раньше в «Фарм» оставалась одна надпись
+-- «БАЛАНС», потому что построение молча падало на первом же setValue.
+T.test("в каждой вкладке есть содержимое", function()
+    local api = bootRelease({})
+    local window = api.hub.window
+    local expected = { farm = 12, orders = 6, settings = 10 }
+    for tab, minimum in pairs(expected) do
+        window.showTab(tab)
+        local page = window.pages[tab]
+        assert(page, "страница " .. tab .. " есть")
+        local visible = 0
+        for _, node in ipairs(page:GetDescendants()) do
+            if node.Visible ~= false and (node.ClassName == "TextLabel"
+                or node.ClassName == "TextButton") and node.Text ~= "" then
+                visible = visible + 1
+            end
+        end
+        assert(visible >= minimum,
+            string.format("вкладка %s: видимых подписей %d, ожидалось >= %d", tab, visible, minimum))
+    end
+end)
+
+T.test("карточки «Фарм» идут подряд без наложений", function()
+    local api = bootRelease({})
+    local window = api.hub.window
+    window.showTab("farm")
+    local cards = {}
+    for _, node in ipairs(window.pages.farm:GetDescendants()) do
+        if node.ClassName == "Frame" and node.Size.Y.Offset >= 150 and node.Size.X.Scale == 1 then
+            cards[#cards + 1] = node
+        end
+    end
+    assert(#cards >= 3, "карточек " .. #cards)
+    table.sort(cards, function(a, b)
+        return a.Position.Y.Offset < b.Position.Y.Offset
+    end)
+    for i = 2, #cards do
+        local prev = cards[i - 1]
+        local prevBottom = prev.Position.Y.Offset + prev.Size.Y.Offset
+        assert(cards[i].Position.Y.Offset >= prevBottom,
+            string.format("карточка %d начинается на %d, а предыдущая кончается на %d",
+                i, cards[i].Position.Y.Offset, prevBottom))
+    end
+end)
+
+-- Мок должен вести себя как Roblox: запись произвольного поля в Instance падает.
+T.test("мок строгий: поля на Instance запрещены", function()
+    local frame = Mock.newInstance("Frame", "Probe")
+    local ok = pcall(function()
+        frame.setValue = function() end
+    end)
+    assert(ok == false, "мок разрешил записать поле в Frame — тогда он не поймает баг из игры")
+    local ok2 = pcall(function()
+        frame.Size = UDim2.new(0, 10, 0, 10)
+    end)
+    assert(ok2 == true, "настоящее свойство записывается")
+end)
+
+-- Ключевая проверка: у GuiObject не должно остаться нулевого размера, кроме
+-- служебных оболочек (UICorner/UIStroke/UIPadding — это не GuiObject).
+T.test("ни у одного видимого элемента нет нулевого размера", function()
+    local api = bootRelease({})
+    local window = api.hub.window
+    local allowed = {
+        UICorner = true, UIStroke = true, UIPadding = true, UIGridLayout = true,
+        UIListLayout = true, UIScale = true,
+    }
+    for _, tab in ipairs({ "farm", "orders", "settings" }) do
+        window.showTab(tab)
+        local bad = {}
+        for _, node in ipairs(window.pages[tab]:GetDescendants()) do
+            if not allowed[node.ClassName] and node.Visible ~= false then
+                local w, h = sizeOf(node)
+                if w < 1 or h < 1 then
+                    bad[#bad + 1] = string.format("%s '%s' %dx%d", node.ClassName,
+                        tostring(node.Text or ""), w, h)
+                end
+            end
+        end
+        assert(#bad == 0, "вкладка " .. tab .. ": схлопнутые элементы → "
+            .. table.concat(bad, "; ", 1, math.min(#bad, 5)))
+    end
+end)
+
+T.test("при сборке всех вкладок нет предупреждений о свойствах", function()
+    local api = bootRelease({})
+    local window = api.hub.window
+    for _, tab in ipairs({ "farm", "orders", "settings" }) do
+        window.showTab(tab)
+    end
+    window.showOrdersList()
+    window.showSubTab("create")
+    local problems = {}
+    for _, text in ipairs(warnings) do
+        if text:find("не применилось") or text:find("не удалось создать") then
+            problems[#problems + 1] = text
+        end
+    end
+    assert(#problems == 0, "предупреждения: " .. table.concat(problems, " | ", 1, math.min(#problems, 4)))
+end)
+
+-- Считаем реальные пиксельные координаты (с учётом Scale) и проверяем, что
+-- содержимое вкладки не уезжает за пределы окна, а не только «где-то есть».
+T.test("контент вкладок умещается в окно по X", function()
+    local api = bootRelease({})
+    local window = api.hub.window
+    local pageW = 412
+    for _, tab in ipairs({ "farm", "orders", "settings" }) do
+        window.showTab(tab)
+        local broken = {}
+        local function walk(node, pw, ox)
+            for _, ch in ipairs(node:GetChildren()) do
+                local cn = ch.ClassName
+                if cn ~= "UICorner" and cn ~= "UIStroke" and cn ~= "UIPadding" then
+                    local x = ox + ch.Position.X.Offset + ch.Position.X.Scale * pw
+                    local w = ch.Size.X.Offset + ch.Size.X.Scale * pw
+                    if (cn == "TextLabel" or cn == "TextButton" or cn == "Frame")
+                        and ch.Visible ~= false and (x + w > pageW + 2 or x < -2) then
+                        broken[#broken + 1] = string.format("%s '%s' x=%d w=%d",
+                            cn, tostring(ch.Text or ""), x, w)
+                    end
+                    walk(ch, w, x)
+                end
+            end
+        end
+        walk(window.pages[tab], pageW, 0)
+        assert(#broken == 0, "вкладка " .. tab .. " вылезает за окно: "
+            .. table.concat(broken, "; ", 1, math.min(#broken, 3)))
+    end
+end)
+
+T.test("высота окна вмещает контент вкладок", function()
+    local api = bootRelease({})
+    local window = api.hub.window
+    assert(window.root.Size.Y.Offset >= 500, "окно достаточно высокое: " .. window.root.Size.Y.Offset)
+    window.showTab("farm")
+    local scroll = window.pages.farm:GetChildren()[1]
+    assert(scroll.ClassName == "ScrollingFrame", "первым идёт скролл")
+    assert(scroll.Size.Y.Scale == 1, "скролл занимает всю высоту страницы")
 end)
 
 -- Запуск ---------------------------------------------------------------------

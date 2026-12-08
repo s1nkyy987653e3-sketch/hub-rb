@@ -8,7 +8,7 @@ Window.new = function(env)
     local Util = env.util
 
     local WIDTH = 640
-    local HEIGHT = 440
+    local HEIGHT = 520
     local TAB_HEIGHT = 36
     local TAB_GAP = 6
     local TAB_TOP = 8
@@ -126,7 +126,8 @@ Window.new = function(env)
             BackgroundColor3 = theme.bg,
             BackgroundTransparency = theme.transparency,
             Size = UDim2.new(0, WIDTH, 0, HEIGHT),
-            Position = UDim2.new(0.5, -WIDTH / 2, 0.5, -HEIGHT / 2),
+            -- чуть выше центра: в игре снизу часто перекрывают панели
+            Position = UDim2.new(0.5, -WIDTH / 2, 0.5, -HEIGHT / 2 - 30),
         })
         widgets.corner(root, UDim.new(0, 12))
         widgets.stroke(root, theme.stroke, 1)
@@ -242,14 +243,38 @@ Window.new = function(env)
         for _, id in ipairs({ "farm", "orders", "settings" }) do
             self.pages[id] = widgets.frame(pageHolder, {
                 BackgroundTransparency = 1,
+                ClipsDescendants = false,
                 Size = UDim2.new(1, 0, 1, 0),
                 Visible = false,
             })
         end
 
-        env.farmTab.build(self.pages.farm, ctx)
-        self.buildOrders(ctx)
-        env.settingsTab.build(self.pages.settings, ctx)
+        -- Каждая вкладка строится отдельно: если одна упадёт, остальные останутся.
+        local function safeBuild(name, fn)
+            local ok, err = pcall(fn)
+            if not ok then
+                Util.warn("не удалось собрать вкладку %s: %s", name, tostring(err))
+                local broken = widgets.label(self.pages[name], "Раздел временно недоступен:\n"
+                    .. tostring(err), {
+                    Size = UDim2.new(1, -24, 0, 60),
+                    Position = UDim2.new(0, 12, 0, 12),
+                    TextWrapped = true,
+                    TextSize = 11,
+                    TextColor3 = theme.muted,
+                })
+                broken.Visible = true
+            end
+            return ok
+        end
+        safeBuild("farm", function()
+            env.farmTab.build(self.pages.farm, ctx)
+        end)
+        safeBuild("orders", function()
+            self.buildOrders(ctx)
+        end)
+        safeBuild("settings", function()
+            env.settingsTab.build(self.pages.settings, ctx)
+        end)
 
         -- Кнопка-шарик (свёрнутое состояние) -------------------------------------
         local bubble = widgets.create("TextButton", {
@@ -284,18 +309,19 @@ Window.new = function(env)
         -- Кнопку можно и двигать, и нажимать: клик открывает окно только если
         -- её не сдвинули (иначе перетаскивание всегда разворачивало бы меню).
         local dragDistance = 0
+        local pressPos = nil
         bubble.InputBegan:Connect(function(input)
             if input.UserInputType == Enum.UserInputType.MouseButton1
                 or input.UserInputType == Enum.UserInputType.Touch then
                 dragDistance = 0
-                bubble._pressPos = input.Position
+                pressPos = input.Position
             end
         end)
         bubble.InputChanged:Connect(function(input)
             if input.UserInputType == Enum.UserInputType.MouseMovement
                 or input.UserInputType == Enum.UserInputType.Touch then
-                if bubble._pressPos then
-                    local delta = input.Position - bubble._pressPos
+                if pressPos then
+                    local delta = input.Position - pressPos
                     dragDistance = math.max(dragDistance, math.abs(delta.X) + math.abs(delta.Y))
                 end
             end
@@ -303,7 +329,7 @@ Window.new = function(env)
         bubble.InputEnded:Connect(function(input)
             if input.UserInputType == Enum.UserInputType.MouseButton1
                 or input.UserInputType == Enum.UserInputType.Touch then
-                bubble._pressPos = nil
+                pressPos = nil
             end
         end)
         bubble.MouseButton1Click:Connect(function()
@@ -397,11 +423,20 @@ Window.new = function(env)
                 button.BackgroundColor3 = (name == id) and theme.accent or theme.panelAlt
             end)
         end
-        self.subBar.Visible = (id == "orders")
+        pcall(function()
+            self.subBar.Visible = (id == "orders")
+        end)
         if id == "orders" then
-            self.buildSubTabs()
+            local ok, err = pcall(function()
+                self.buildSubTabs()
+            end)
+            if not ok then
+                Util.warn("подтабы заказов: %s", tostring(err))
+            end
         end
-        self.refresh(self.ctx and self.ctx.state, self.ctx and self.ctx.tracker)
+        pcall(function()
+            self.refresh(self.ctx and self.ctx.state, self.ctx and self.ctx.tracker)
+        end)
     end
 
     function self.setVisible(state)
@@ -453,13 +488,16 @@ Window.new = function(env)
         if not self.gui or not self.visible or self.minimized then
             return
         end
-        pcall(function()
+        local ok, err = pcall(function()
             if self.currentTab == "farm" then
                 env.farmTab.update(state, tracker)
             elseif self.currentTab == "settings" then
                 env.settingsTab.update(state, self.ctx)
             end
         end)
+        if not ok then
+            Util.warn("обновление вкладки %s: %s", tostring(self.currentTab), tostring(err))
+        end
     end
 
     return self

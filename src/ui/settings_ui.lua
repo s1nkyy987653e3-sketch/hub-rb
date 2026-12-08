@@ -18,10 +18,12 @@ SettingsUI.new = function(env)
         self.refs.scroll = scroll
 
         local function toggle(labelText, initial, onChange, y)
-            local row = widgets.toggle(scroll, labelText, initial, onChange)
-            row.Position = UDim2.new(0, 12, 0, y)
-            row.Size = UDim2.new(1, -24, 0, 34)
-            return row
+            local control = widgets.toggle(scroll, labelText, initial, onChange)
+            widgets.set(control.frame, {
+                Position = UDim2.new(0, 12, 0, y),
+                Size = UDim2.new(1, -24, 0, 34),
+            })
+            return control
         end
 
         local function cardTitle(text, y)
@@ -46,16 +48,20 @@ SettingsUI.new = function(env)
                 ctx.saveConfig()
                 ctx.setHudVisible(value)
             end)
-        self.refs.showHud.Position = UDim2.new(0, 12, 0, 26)
-        self.refs.showHud.Size = UDim2.new(1, -24, 0, 34)
+        widgets.set(self.refs.showHud.frame, {
+            Position = UDim2.new(0, 12, 0, 26),
+            Size = UDim2.new(1, -24, 0, 34),
+        })
 
         self.refs.notifications = widgets.toggle(lookCard, "Уведомления", ctx.config.ui.notifications, function(value)
             ctx.config.ui.notifications = value
             ctx.saveConfig()
             ctx.notifySetEnabled(value)
         end)
-        self.refs.notifications.Position = UDim2.new(0, 12, 0, 64)
-        self.refs.notifications.Size = UDim2.new(1, -24, 0, 34)
+        widgets.set(self.refs.notifications.frame, {
+            Position = UDim2.new(0, 12, 0, 64),
+            Size = UDim2.new(1, -24, 0, 34),
+        })
 
         widgets.label(lookCard, "Горячая клавиша окна", {
             Size = UDim2.new(1, -24, 0, 12),
@@ -271,8 +277,10 @@ SettingsUI.new = function(env)
                     end
                 end
             end)
-        autoReload.Position = UDim2.new(0, 12, 0, 26)
-        autoReload.Size = UDim2.new(1, -24, 0, 34)
+        widgets.set(autoReload.frame, {
+            Position = UDim2.new(0, 12, 0, 26),
+            Size = UDim2.new(1, -24, 0, 34),
+        })
 
         local autoPlay = widgets.toggle(placeCard, "Авто-вход в матч из лобби",
             ctx.config.places.autoPlay, function(value)
@@ -280,8 +288,10 @@ SettingsUI.new = function(env)
                 ctx.config.autoplay.enabled = value
                 ctx.saveConfig()
             end)
-        autoPlay.Position = UDim2.new(0, 12, 0, 64)
-        autoPlay.Size = UDim2.new(1, -24, 0, 34)
+        widgets.set(autoPlay.frame, {
+            Position = UDim2.new(0, 12, 0, 64),
+            Size = UDim2.new(1, -24, 0, 34),
+        })
 
         widgets.label(placeCard, "Определение места", {
             Size = UDim2.new(1, -24, 0, 12),
@@ -493,6 +503,9 @@ SettingsUI.new = function(env)
     end
 
     function self.update(state, ctx)
+        if not state then
+            return
+        end
         if self.refs.accountRow then
             local snap = state.snapshot and state:snapshot() or state
             self.refs.accountRow.Text = string.format("аккаунт: %s (UserId %s)",

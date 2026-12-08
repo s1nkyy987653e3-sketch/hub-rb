@@ -2,7 +2,7 @@
 local Info = {}
 
 Info.name = "TDS Hub"
-Info.version = "1.1.0"
+Info.version = "1.1.1"
 Info.repo = "s1nkyy987653e3-sketch/hub-rb"
 Info.url = "https://raw.githubusercontent.com/s1nkyy987653e3-sketch/hub-rb/main/release/TDSHub.lua"
 Info.channel = "main"

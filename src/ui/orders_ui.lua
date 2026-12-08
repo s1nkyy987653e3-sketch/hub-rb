@@ -385,9 +385,11 @@ OrdersUI.new = function(env)
             TextSize = 13,
         })
         local statusChip = widgets.chip(card, self.statusText(order), self.statusColor(order))
-        statusChip.Size = UDim2.new(0, 92, 0, 18)
-        statusChip.Position = UDim2.new(1, -104, 0, 8)
-        statusChip.TextXAlignment = Enum.TextXAlignment.Center
+        widgets.set(statusChip.frame, {
+            Size = UDim2.new(0, 92, 0, 18),
+            Position = UDim2.new(1, -104, 0, 8),
+            TextXAlignment = Enum.TextXAlignment.Center,
+        })
 
         widgets.label(card, order.account ~= "" and ("аккаунт: " .. order.account) or "аккаунт не указан", {
             Size = UDim2.new(1, -24, 0, 14),
@@ -424,7 +426,7 @@ OrdersUI.new = function(env)
         rowRefs.after.setValue(withLevels(order.coinsAfter, order.gemsAfter, order.levelsAfter))
         local remaining = ctx.orders.remaining(order)
         rowRefs.left.setValue(withLevels(remaining.coins, remaining.gems, remaining.levels), theme.yellow)
-        rowRefs.left.Visible = not isDone
+        widgets.set(rowRefs.left.frame, { Visible = not isDone })
 
         -- Прогресс
         local percentLabel = widgets.label(card, isDone and "выполнено" or string.format("%.0f%%", percent), {
@@ -435,10 +437,8 @@ OrdersUI.new = function(env)
             TextColor3 = isDone and theme.green or theme.text,
             Font = theme.fontBold,
         })
-        percentLabel.AutoButtonColor = nil
         local bar = widgets.progress(card, percent, isDone and theme.green or theme.accent)
-        bar.Size = UDim2.new(1, -114, 0, 8)
-        bar.Position = UDim2.new(0, 12, 0, 157)
+        bar.setSize(UDim2.new(1, -114, 0, 8), UDim2.new(0, 12, 0, 157))
 
         -- Кнопки
         local buttons = widgets.frame(card, {
