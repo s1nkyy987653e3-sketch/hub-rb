@@ -786,8 +786,8 @@ Api.new = function(env)
     end
 
     function self.hint()
-        return "Источники валюты настраиваются в «Настройки → Валюта». Сейчас: "
-            .. table.concat(Config.currency.sources or {}, " → ")
+        return "Источники валюты настраиваются в «Настройки -> Валюта». Сейчас: "
+            .. table.concat(Config.currency.sources or {}, " -> ")
     end
 
     return self

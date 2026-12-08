@@ -162,7 +162,7 @@ Window.new = function(env)
         hide.MouseButton1Click:Connect(function()
             self.setMinimized(true)
         end)
-        local close = widgets.button(bar, "✕", {
+        local close = widgets.button(bar, "X", {
             BackgroundColor3 = Color3.fromRGB(84, 40, 48),
             Size = UDim2.new(0, 28, 0, 26),
             Position = UDim2.new(1, -36, 0.5, -13),
@@ -230,7 +230,7 @@ Window.new = function(env)
             self.tabs[tab.id] = button
         end
 
-        local hint = widgets.label(sidebar, "перетаскивай за шапку\n— свернуть в кнопку\n✕ — закрыть", {
+        local hint = widgets.label(sidebar, "перетаскивай за шапку\n- свернуть в кнопку\nX - закрыть", {
             Size = UDim2.new(1, -16, 0, 46),
             Position = UDim2.new(0, 8, 1, -54),
             TextSize = 9,

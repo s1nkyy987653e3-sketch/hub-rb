@@ -165,6 +165,106 @@ Widgets.new = function(env)
         return label
     end
 
+    --------------------------------------------------------------------------
+    -- Иконки валют
+    --
+    -- Roblox не умеет рисовать emoji: вместо 🪙/💎/⭐ показывается квадрат.
+    -- Поэтому иконки нарисованы из простых фигур (ImageLabel с rbxassetid тоже
+    -- требует загрузки ассета — а фигуры видны всегда и не зависят от сети).
+    -- kind: "coin" | "gem" | "star" | "ticket"
+    --------------------------------------------------------------------------
+    function self.icon(parent, kind, props)
+        local size = (props and props.Size) or UDim2.new(0, 16, 0, 16)
+        local position = (props and props.Position) or UDim2.new(0, 0, 0, 0)
+        local holder = self.frame(parent, {
+            BackgroundTransparency = 1,
+            Size = size,
+            Position = position,
+        })
+        local function part(className, partProps)
+            return self.create(className, partProps)
+        end
+        if kind == "coin" then
+            local disc = part("Frame", {
+                BackgroundColor3 = theme.yellow,
+                Size = UDim2.new(1, 0, 1, 0),
+                Parent = holder,
+            })
+            self.corner(disc, UDim.new(1, 0))
+            self.stroke(disc, Color3.fromRGB(150, 110, 20), 1)
+            -- Внутренняя «монетка» меньшего диаметра.
+            local inner = part("Frame", {
+                BackgroundTransparency = 1,
+                Size = UDim2.new(0.55, 0, 0.55, 0),
+                Position = UDim2.new(0.225, 0, 0.225, 0),
+                Parent = holder,
+            })
+            self.corner(inner, UDim.new(1, 0))
+            self.stroke(inner, Color3.fromRGB(150, 110, 20), 1)
+        elseif kind == "gem" then
+            -- Ромб: квадрат, повёрнутый на 45°.
+            local diamond = part("Frame", {
+                BackgroundColor3 = theme.blue,
+                Size = UDim2.new(0.72, 0, 0.72, 0),
+                Position = UDim2.new(0.14, 0, 0.14, 0),
+                Parent = holder,
+            })
+            self.corner(diamond, UDim.new(0, 1))
+            self.stroke(diamond, Color3.fromRGB(30, 90, 170), 1)
+            pcall(function()
+                diamond.Rotation = 45
+            end)
+            local shine = part("Frame", {
+                BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+                BackgroundTransparency = 0.45,
+                Size = UDim2.new(0.22, 0, 0.22, 0),
+                Position = UDim2.new(0.3, 0, 0.26, 0),
+                Parent = holder,
+            })
+            self.corner(shine, UDim.new(1, 0))
+        elseif kind == "star" then
+            -- Пятиконечная звезда: две наклонённые полосы крест-накрест + верх.
+            local bar = part("Frame", {
+                BackgroundColor3 = theme.green,
+                Size = UDim2.new(0.86, 0, 0.26, 0),
+                Position = UDim2.new(0.07, 0, 0.3, 0),
+                Parent = holder,
+            })
+            self.corner(bar, UDim.new(1, 0))
+            local bar2 = part("Frame", {
+                BackgroundColor3 = theme.green,
+                Size = UDim2.new(0.86, 0, 0.26, 0),
+                Position = UDim2.new(0.07, 0, 0.45, 0),
+                Parent = holder,
+            })
+            self.corner(bar2, UDim.new(1, 0))
+            local top = part("Frame", {
+                BackgroundColor3 = theme.green,
+                Size = UDim2.new(0.3, 0, 0.5, 0),
+                Position = UDim2.new(0.35, 0, 0.06, 0),
+                Parent = holder,
+            })
+            self.corner(top, UDim.new(0, 3))
+        elseif kind == "ticket" then
+            local body = part("Frame", {
+                BackgroundColor3 = theme.green,
+                Size = UDim2.new(1, 0, 0.72, 0),
+                Position = UDim2.new(0, 0, 0.14, 0),
+                Parent = holder,
+            })
+            self.corner(body, UDim.new(0, 3))
+            -- «Корешок» билета.
+            local stub = part("Frame", {
+                BackgroundColor3 = theme.panel,
+                Size = UDim2.new(0, 2, 0.72, 0),
+                Position = UDim2.new(0.62, 0, 0.14, 0),
+                Parent = holder,
+            })
+            self.corner(stub, UDim.new(1, 0))
+        end
+        return holder
+    end
+
     function self.button(parent, text, props)
         local options = {
             Size = UDim2.new(0, 100, 0, 30),
@@ -392,8 +492,17 @@ Widgets.new = function(env)
             options[key] = value
         end
         local row = self.frame(parent, options)
+        local shift = 0
+        if options.icon then
+            self.icon(row, options.icon, {
+                Size = UDim2.new(0, 12, 0, 12),
+                Position = UDim2.new(0, 0, 0.5, -6),
+            })
+            shift = 18
+        end
         self.label(row, title, {
-            Size = UDim2.new(0.58, 0, 1, 0),
+            Size = UDim2.new(0.58, -shift, 1, 0),
+            Position = UDim2.new(0, shift, 0, 0),
             TextColor3 = theme.muted,
             TextSize = 12,
         })

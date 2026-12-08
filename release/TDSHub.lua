@@ -1,5 +1,5 @@
 --[[
-  TDS Hub  v1.2.0
+  TDS Hub  v1.2.1
   ------------------------------------------------------------------
   Хабы для Tower Defense Simulator: авто-загрузка после телепорта,
   живой баланс монет/гемов, статистика фарма и менеджер заказов.
@@ -127,7 +127,7 @@ MODULE_DEFS['version'] = function(require)
 local Info = {}
 
 Info.name = "TDS Hub"
-Info.version = "1.2.0"
+Info.version = "1.2.1"
 Info.repo = "s1nkyy987653e3-sketch/hub-rb"
 Info.url = "https://raw.githubusercontent.com/s1nkyy987653e3-sketch/hub-rb/main/release/TDSHub.lua"
 Info.channel = "main"
@@ -2554,8 +2554,8 @@ Api.new = function(env)
     end
 
     function self.hint()
-        return "Источники валюты настраиваются в «Настройки → Валюта». Сейчас: "
-            .. table.concat(Config.currency.sources or {}, " → ")
+        return "Источники валюты настраиваются в «Настройки -> Валюта». Сейчас: "
+            .. table.concat(Config.currency.sources or {}, " -> ")
     end
 
     return self
@@ -2948,7 +2948,7 @@ Lobby.new = function(env)
             if index > (limit or 12) then
                 break
             end
-            lines[#lines + 1] = string.format("%s → «%s»", entry.name, entry.text)
+            lines[#lines + 1] = string.format("%s -> «%s»", entry.name, entry.text)
         end
         return lines
     end
@@ -3398,6 +3398,106 @@ Widgets.new = function(env)
         return label
     end
 
+    --------------------------------------------------------------------------
+    -- Иконки валют
+    --
+    -- Roblox не умеет рисовать emoji: вместо 🪙/💎/⭐ показывается квадрат.
+    -- Поэтому иконки нарисованы из простых фигур (ImageLabel с rbxassetid тоже
+    -- требует загрузки ассета — а фигуры видны всегда и не зависят от сети).
+    -- kind: "coin" | "gem" | "star" | "ticket"
+    --------------------------------------------------------------------------
+    function self.icon(parent, kind, props)
+        local size = (props and props.Size) or UDim2.new(0, 16, 0, 16)
+        local position = (props and props.Position) or UDim2.new(0, 0, 0, 0)
+        local holder = self.frame(parent, {
+            BackgroundTransparency = 1,
+            Size = size,
+            Position = position,
+        })
+        local function part(className, partProps)
+            return self.create(className, partProps)
+        end
+        if kind == "coin" then
+            local disc = part("Frame", {
+                BackgroundColor3 = theme.yellow,
+                Size = UDim2.new(1, 0, 1, 0),
+                Parent = holder,
+            })
+            self.corner(disc, UDim.new(1, 0))
+            self.stroke(disc, Color3.fromRGB(150, 110, 20), 1)
+            -- Внутренняя «монетка» меньшего диаметра.
+            local inner = part("Frame", {
+                BackgroundTransparency = 1,
+                Size = UDim2.new(0.55, 0, 0.55, 0),
+                Position = UDim2.new(0.225, 0, 0.225, 0),
+                Parent = holder,
+            })
+            self.corner(inner, UDim.new(1, 0))
+            self.stroke(inner, Color3.fromRGB(150, 110, 20), 1)
+        elseif kind == "gem" then
+            -- Ромб: квадрат, повёрнутый на 45°.
+            local diamond = part("Frame", {
+                BackgroundColor3 = theme.blue,
+                Size = UDim2.new(0.72, 0, 0.72, 0),
+                Position = UDim2.new(0.14, 0, 0.14, 0),
+                Parent = holder,
+            })
+            self.corner(diamond, UDim.new(0, 1))
+            self.stroke(diamond, Color3.fromRGB(30, 90, 170), 1)
+            pcall(function()
+                diamond.Rotation = 45
+            end)
+            local shine = part("Frame", {
+                BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+                BackgroundTransparency = 0.45,
+                Size = UDim2.new(0.22, 0, 0.22, 0),
+                Position = UDim2.new(0.3, 0, 0.26, 0),
+                Parent = holder,
+            })
+            self.corner(shine, UDim.new(1, 0))
+        elseif kind == "star" then
+            -- Пятиконечная звезда: две наклонённые полосы крест-накрест + верх.
+            local bar = part("Frame", {
+                BackgroundColor3 = theme.green,
+                Size = UDim2.new(0.86, 0, 0.26, 0),
+                Position = UDim2.new(0.07, 0, 0.3, 0),
+                Parent = holder,
+            })
+            self.corner(bar, UDim.new(1, 0))
+            local bar2 = part("Frame", {
+                BackgroundColor3 = theme.green,
+                Size = UDim2.new(0.86, 0, 0.26, 0),
+                Position = UDim2.new(0.07, 0, 0.45, 0),
+                Parent = holder,
+            })
+            self.corner(bar2, UDim.new(1, 0))
+            local top = part("Frame", {
+                BackgroundColor3 = theme.green,
+                Size = UDim2.new(0.3, 0, 0.5, 0),
+                Position = UDim2.new(0.35, 0, 0.06, 0),
+                Parent = holder,
+            })
+            self.corner(top, UDim.new(0, 3))
+        elseif kind == "ticket" then
+            local body = part("Frame", {
+                BackgroundColor3 = theme.green,
+                Size = UDim2.new(1, 0, 0.72, 0),
+                Position = UDim2.new(0, 0, 0.14, 0),
+                Parent = holder,
+            })
+            self.corner(body, UDim.new(0, 3))
+            -- «Корешок» билета.
+            local stub = part("Frame", {
+                BackgroundColor3 = theme.panel,
+                Size = UDim2.new(0, 2, 0.72, 0),
+                Position = UDim2.new(0.62, 0, 0.14, 0),
+                Parent = holder,
+            })
+            self.corner(stub, UDim.new(1, 0))
+        end
+        return holder
+    end
+
     function self.button(parent, text, props)
         local options = {
             Size = UDim2.new(0, 100, 0, 30),
@@ -3625,8 +3725,17 @@ Widgets.new = function(env)
             options[key] = value
         end
         local row = self.frame(parent, options)
+        local shift = 0
+        if options.icon then
+            self.icon(row, options.icon, {
+                Size = UDim2.new(0, 12, 0, 12),
+                Position = UDim2.new(0, 0, 0.5, -6),
+            })
+            shift = 18
+        end
         self.label(row, title, {
-            Size = UDim2.new(0.58, 0, 1, 0),
+            Size = UDim2.new(0.58, -shift, 1, 0),
+            Position = UDim2.new(0, shift, 0, 0),
             TextColor3 = theme.muted,
             TextSize = 12,
         })
@@ -3947,13 +4056,10 @@ Hud.new = function(env)
         })
         self.labels.status = status
 
-        local function moneyRow(y, icon, color, initial)
-            widgets.label(panel, icon, {
-                Size = UDim2.new(0, 14, 0, 20),
-                Position = UDim2.new(0, 10, 0, y),
-                TextColor3 = color,
-                TextSize = 13,
-                Font = theme.fontBold,
+        local function moneyRow(y, iconKind, color, initial)
+            widgets.icon(panel, iconKind, {
+                Size = UDim2.new(0, 13, 0, 13),
+                Position = UDim2.new(0, 10, 0, y + 4),
             })
             return widgets.label(panel, initial, {
                 Size = UDim2.new(1, -34, 0, 20),
@@ -3963,9 +4069,9 @@ Hud.new = function(env)
             })
         end
 
-        self.labels.coins = moneyRow(24, "●", theme.yellow, "—")
-        self.labels.gems = moneyRow(44, "◆", theme.blue, "—")
-        self.labels.tickets = moneyRow(64, "▲", theme.green, "—")
+        self.labels.coins = moneyRow(24, "coin", theme.yellow, "—")
+        self.labels.gems = moneyRow(44, "gem", theme.blue, "—")
+        self.labels.tickets = moneyRow(64, "ticket", theme.green, "—")
         self.labels.ticketsRow = self.labels.tickets.Parent
 
         self.labels.source = widgets.label(panel, "источник: —", {
@@ -4098,19 +4204,16 @@ FarmTab.new = function(env)
 
     local self = { refs = {} }
 
-    local function moneyBlock(parent, x, width, icon, color, caption)
+    local function moneyBlock(parent, x, width, iconKind, color, caption)
         local holder = widgets.frame(parent, {
             BackgroundColor3 = theme.panelAlt,
             Size = UDim2.new(width, -6, 1, 0),
             Position = UDim2.new(x, 0, 0, 0),
         })
         widgets.corner(holder, theme.radiusSmall)
-        widgets.label(holder, icon, {
-            Size = UDim2.new(0, 20, 0, 22),
-            Position = UDim2.new(0, 10, 0, 8),
-            TextColor3 = color,
-            TextSize = 16,
-            Font = theme.fontBold,
+        widgets.icon(holder, iconKind, {
+            Size = UDim2.new(0, 16, 0, 16),
+            Position = UDim2.new(0, 11, 0, 9),
         })
         local value = widgets.label(holder, "—", {
             Size = UDim2.new(1, -36, 0, 22),
@@ -4152,8 +4255,8 @@ FarmTab.new = function(env)
             Size = UDim2.new(1, -24, 0, 44),
             Position = UDim2.new(0, 12, 0, 30),
         })
-        self.refs.coins, self.refs.coinsCap = moneyBlock(moneyRow, 0, 0.5, "●", theme.yellow, "монеты")
-        self.refs.gems, self.refs.gemsCap = moneyBlock(moneyRow, 0.5, 0.5, "◆", theme.blue, "гемы")
+        self.refs.coins, self.refs.coinsCap = moneyBlock(moneyRow, 0, 0.5, "coin", theme.yellow, "монеты")
+        self.refs.gems, self.refs.gemsCap = moneyBlock(moneyRow, 0.5, 0.5, "gem", theme.blue, "гемы")
 
         self.refs.ticketsRow = widgets.frame(balanceCard, {
             BackgroundColor3 = theme.panelAlt,
@@ -4161,12 +4264,9 @@ FarmTab.new = function(env)
             Position = UDim2.new(0, 12, 0, 80),
         })
         widgets.corner(self.refs.ticketsRow, theme.radiusSmall)
-        widgets.label(self.refs.ticketsRow, "▲", {
-            Size = UDim2.new(0, 20, 0, 22),
-            Position = UDim2.new(0, 10, 0, 6),
-            TextColor3 = theme.green,
-            TextSize = 16,
-            Font = theme.fontBold,
+        widgets.icon(self.refs.ticketsRow, "ticket", {
+            Size = UDim2.new(0, 16, 0, 16),
+            Position = UDim2.new(0, 11, 0, 8),
         })
         self.refs.ticketsValue = widgets.label(self.refs.ticketsRow, "—", {
             Size = UDim2.new(1, -36, 0, 22),
@@ -4207,10 +4307,12 @@ FarmTab.new = function(env)
         })
         widgets.cardTitle(farmCard, "ФАРМ")
         self.refs.lastCoins = widgets.statRow(farmCard, "Монет за последнюю игру", {
+            icon = "coin",
             Position = UDim2.new(0, 12, 0, 30),
             Size = UDim2.new(1, -24, 0, 18),
         })
         self.refs.lastGems = widgets.statRow(farmCard, "Гемов за последнюю игру", {
+            icon = "gem",
             Position = UDim2.new(0, 12, 0, 52),
             Size = UDim2.new(1, -24, 0, 18),
         })
@@ -4227,10 +4329,12 @@ FarmTab.new = function(env)
             Size = UDim2.new(1, -24, 0, 18),
         })
         self.refs.games = widgets.statRow(farmCard, "Игр за сессию", {
+            icon = "star",
             Position = UDim2.new(0, 12, 0, 140),
             Size = UDim2.new(1, -24, 0, 18),
         })
         self.refs.session = widgets.statRow(farmCard, "Всего за сессию", {
+            icon = "star",
             Position = UDim2.new(0, 12, 0, 162),
             Size = UDim2.new(1, -24, 0, 18),
         })
@@ -4614,15 +4718,15 @@ OrdersUI.new = function(env)
         local levelsBefore = numOf(self.refs.levelsBefore)
         local levelsGoal = numOf(self.refs.levelsGoal)
 
-        self.refs.previewStart.Text = string.format("Было: %s ● / %s ◆",
+        self.refs.previewStart.Text = string.format("Было: %s монет / %s гемов",
             Util.shortNumber(coinsBefore), Util.shortNumber(gemsBefore))
-        self.refs.previewGoal.Text = string.format("Нафармить: %s ● / %s ◆",
+        self.refs.previewGoal.Text = string.format("Нафармить: %s монет / %s гемов",
             Util.shortNumber(coinsGoal), Util.shortNumber(gemsGoal))
         local suffix = ""
         if levelsGoal > 0 then
             suffix = string.format(" / %s ур.", Util.shortNumber(levelsBefore + levelsGoal))
         end
-        self.refs.previewAfter.Text = string.format("После фарма: %s ● / %s ◆%s",
+        self.refs.previewAfter.Text = string.format("После фарма: %s монет / %s гемов%s",
             Util.shortNumber(coinsBefore + coinsGoal), Util.shortNumber(gemsBefore + gemsGoal), suffix)
 
         local warnings = {}
@@ -4782,10 +4886,10 @@ OrdersUI.new = function(env)
         end
         local function withLevels(coins, gems, levels)
             if (levels or 0) > 0 then
-                return string.format("%s ● / %s ◆ / %s ур.",
+                return string.format("%s / %s / %s ур.",
                     Util.shortNumber(coins), Util.shortNumber(gems), Util.shortNumber(levels))
             end
-            return string.format("%s ● / %s ◆", Util.shortNumber(coins), Util.shortNumber(gems))
+            return string.format("%s / %s", Util.shortNumber(coins), Util.shortNumber(gems))
         end
         rowRefs.start.setValue(withLevels(order.coinsBefore, order.gemsBefore, order.levelsBefore))
         rowRefs.goal.setValue(withLevels(order.coinsGoal, order.gemsGoal, order.levelsGoal))
@@ -5123,7 +5227,7 @@ SettingsUI.new = function(env)
             if coins == nil and gems == nil and tickets == nil then
                 ctx.notify("Баланс не найден. Проверь пути и ремуты.", "error")
             else
-                ctx.notify(string.format("%s: %s ● / %s ◆ / %s ▲", tostring(source),
+                ctx.notify(string.format("%s: %s монет / %s гемов / %s тикетов", tostring(source),
                     Util.shortNumber(coins or 0), Util.shortNumber(gems or 0),
                     Util.shortNumber(tickets or 0)), "success")
             end
@@ -5353,7 +5457,7 @@ SettingsUI.new = function(env)
             Font = theme.fontBold,
             TextSize = 11,
         })
-        local close = widgets.button(frame, "✕", {
+        local close = widgets.button(frame, "X", {
             BackgroundColor3 = theme.panelAlt,
             Size = UDim2.new(0, 24, 0, 22),
             Position = UDim2.new(1, -36, 0, 8),
@@ -5601,7 +5705,7 @@ Window.new = function(env)
         hide.MouseButton1Click:Connect(function()
             self.setMinimized(true)
         end)
-        local close = widgets.button(bar, "✕", {
+        local close = widgets.button(bar, "X", {
             BackgroundColor3 = Color3.fromRGB(84, 40, 48),
             Size = UDim2.new(0, 28, 0, 26),
             Position = UDim2.new(1, -36, 0.5, -13),
@@ -5669,7 +5773,7 @@ Window.new = function(env)
             self.tabs[tab.id] = button
         end
 
-        local hint = widgets.label(sidebar, "перетаскивай за шапку\n— свернуть в кнопку\n✕ — закрыть", {
+        local hint = widgets.label(sidebar, "перетаскивай за шапку\n- свернуть в кнопку\nX - закрыть", {
             Size = UDim2.new(1, -16, 0, 46),
             Position = UDim2.new(0, 8, 1, -54),
             TextSize = 9,

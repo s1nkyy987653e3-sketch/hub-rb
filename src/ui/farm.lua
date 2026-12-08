@@ -10,19 +10,16 @@ FarmTab.new = function(env)
 
     local self = { refs = {} }
 
-    local function moneyBlock(parent, x, width, icon, color, caption)
+    local function moneyBlock(parent, x, width, iconKind, color, caption)
         local holder = widgets.frame(parent, {
             BackgroundColor3 = theme.panelAlt,
             Size = UDim2.new(width, -6, 1, 0),
             Position = UDim2.new(x, 0, 0, 0),
         })
         widgets.corner(holder, theme.radiusSmall)
-        widgets.label(holder, icon, {
-            Size = UDim2.new(0, 20, 0, 22),
-            Position = UDim2.new(0, 10, 0, 8),
-            TextColor3 = color,
-            TextSize = 16,
-            Font = theme.fontBold,
+        widgets.icon(holder, iconKind, {
+            Size = UDim2.new(0, 16, 0, 16),
+            Position = UDim2.new(0, 11, 0, 9),
         })
         local value = widgets.label(holder, "—", {
             Size = UDim2.new(1, -36, 0, 22),
@@ -64,8 +61,8 @@ FarmTab.new = function(env)
             Size = UDim2.new(1, -24, 0, 44),
             Position = UDim2.new(0, 12, 0, 30),
         })
-        self.refs.coins, self.refs.coinsCap = moneyBlock(moneyRow, 0, 0.5, "●", theme.yellow, "монеты")
-        self.refs.gems, self.refs.gemsCap = moneyBlock(moneyRow, 0.5, 0.5, "◆", theme.blue, "гемы")
+        self.refs.coins, self.refs.coinsCap = moneyBlock(moneyRow, 0, 0.5, "coin", theme.yellow, "монеты")
+        self.refs.gems, self.refs.gemsCap = moneyBlock(moneyRow, 0.5, 0.5, "gem", theme.blue, "гемы")
 
         self.refs.ticketsRow = widgets.frame(balanceCard, {
             BackgroundColor3 = theme.panelAlt,
@@ -73,12 +70,9 @@ FarmTab.new = function(env)
             Position = UDim2.new(0, 12, 0, 80),
         })
         widgets.corner(self.refs.ticketsRow, theme.radiusSmall)
-        widgets.label(self.refs.ticketsRow, "▲", {
-            Size = UDim2.new(0, 20, 0, 22),
-            Position = UDim2.new(0, 10, 0, 6),
-            TextColor3 = theme.green,
-            TextSize = 16,
-            Font = theme.fontBold,
+        widgets.icon(self.refs.ticketsRow, "ticket", {
+            Size = UDim2.new(0, 16, 0, 16),
+            Position = UDim2.new(0, 11, 0, 8),
         })
         self.refs.ticketsValue = widgets.label(self.refs.ticketsRow, "—", {
             Size = UDim2.new(1, -36, 0, 22),
@@ -119,10 +113,12 @@ FarmTab.new = function(env)
         })
         widgets.cardTitle(farmCard, "ФАРМ")
         self.refs.lastCoins = widgets.statRow(farmCard, "Монет за последнюю игру", {
+            icon = "coin",
             Position = UDim2.new(0, 12, 0, 30),
             Size = UDim2.new(1, -24, 0, 18),
         })
         self.refs.lastGems = widgets.statRow(farmCard, "Гемов за последнюю игру", {
+            icon = "gem",
             Position = UDim2.new(0, 12, 0, 52),
             Size = UDim2.new(1, -24, 0, 18),
         })
@@ -139,10 +135,12 @@ FarmTab.new = function(env)
             Size = UDim2.new(1, -24, 0, 18),
         })
         self.refs.games = widgets.statRow(farmCard, "Игр за сессию", {
+            icon = "star",
             Position = UDim2.new(0, 12, 0, 140),
             Size = UDim2.new(1, -24, 0, 18),
         })
         self.refs.session = widgets.statRow(farmCard, "Всего за сессию", {
+            icon = "star",
             Position = UDim2.new(0, 12, 0, 162),
             Size = UDim2.new(1, -24, 0, 18),
         })
