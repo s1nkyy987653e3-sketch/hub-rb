@@ -67,6 +67,24 @@ function Config.defaults()
             playButtonNames = { "Play", "PlayButton", "Start", "StartGame", "Solo", "TowerDefense", "Играть" },
             -- Какой режим выбирать перед нажатием Play (TDS: Normal/Hard/Molten/Fallen).
             modeName = "Normal",
+            -- Вход через ремут: многие игры открывают матч не кликом, а
+            -- отправкой RemoteEvent/RemoteFunction с режимом и числом игроков.
+            -- Пример TDS: RemoveEvent "StartGame" / аргументы: режим и слоты.
+            startRemote = {
+                enabled = true,
+                -- Точное имя ремута (пусто = искать по словам start/play/match/join).
+                name = "",
+                -- Аргументы, которые уйдут на сервер. {mode} и {players}
+                -- подставляются из полей ниже.
+                args = { "{mode}", "{players}" },
+                -- Значения по умолчанию.
+                mode = "Normal",
+                players = 1,
+                -- FireServer (RemoteEvent) или InvokeServer (RemoteFunction).
+                kind = "FireServer",
+                -- Пробовать ремут до клика по кнопкам (иначе — после).
+                beforeButtons = true,
+            },
             -- Авто-вход в матч из лобби (можно выключить в UI).
             autoPlay = false,
             -- Если авто-определение ошибается: "auto" | "game" | "lobby".

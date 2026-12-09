@@ -408,6 +408,25 @@ function Mock.setup(options)
         return type(value)
     end
 
+    -- RemoteEvent/RemoteFunction: записываем, что именно отправили.
+    Mock.sent = {}
+    function InstanceMethods:FireServer(...)
+        local args = { ... }
+        Mock.sent[#Mock.sent + 1] = { name = self.Name, kind = "FireServer", args = args }
+        local handler = rawget(self, "OnFireServer")
+        if type(handler) == "function" then
+            handler(...)
+        end
+    end
+
+    function InstanceMethods:InvokeServer(...)
+        local handler = rawget(self, "OnInvokeServer")
+        if type(handler) == "function" then
+            return handler(...)
+        end
+        return nil
+    end
+
     _G.Instance = { new = function(className, parent)
         local instance = Mock.newInstance(className)
         if parent then

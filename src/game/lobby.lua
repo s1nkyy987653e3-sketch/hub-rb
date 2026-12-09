@@ -377,6 +377,129 @@ Lobby.new = function(env)
     end
 
     --------------------------------------------------------------------------
+    -- Вход через ремут (главный путь в играх вроде TDS)
+    --
+    -- TDS открывает матч не «кликом», а отправкой на сервер ремута с режимом и
+    -- количеством игроков. Поэтому сначала пробуем ремут, а кнопки — как запасной
+    -- вариант.
+    --------------------------------------------------------------------------
+    local START_WORDS = { "start", "play", "match", "join", "queue", "ready", "begin", "game" }
+
+    local function looksLikeStart(name)
+        local lowered = lower(name)
+        for _, word in ipairs(START_WORDS) do
+            if lowered:find(word, 1, true) then
+                return true
+            end
+        end
+        return false
+    end
+
+    -- Найти ремут старта: ReplicatedStorage и PlayerGui.
+    function self.findStartRemotes()
+        local out = {}
+        local gameApi = api()
+        if not gameApi then
+            return out
+        end
+        local spec = (Config.places.startRemote or {})
+        local wanted = lower(spec.name or "")
+        local roots = {}
+        local services = gameApi.services()
+        if services.replicated then
+            roots[#roots + 1] = services.replicated
+        end
+        local player = gameApi.localPlayer()
+        if player then
+            roots[#roots + 1] = player
+            local gui = gameApi.resolvePath(player, "PlayerGui")
+            if gui then
+                roots[#roots + 1] = gui
+            end
+        end
+        for _, root in ipairs(roots) do
+            local ok, descendants = pcall(function()
+                return root:GetDescendants()
+            end)
+            if ok then
+                for _, instance in ipairs(descendants) do
+                    local fine, className = pcall(function()
+                        return instance.ClassName
+                    end)
+                    if fine and (className == "RemoteEvent" or className == "RemoteFunction") then
+                        local fineName, name = pcall(function()
+                            return instance.Name
+                        end)
+                        if fineName then
+                            local matched = false
+                            if wanted ~= "" then
+                                matched = lower(name) == wanted or lower(name):find(wanted, 1, true) ~= nil
+                            else
+                                matched = looksLikeStart(name)
+                            end
+                            if matched then
+                                out[#out + 1] = { object = instance, name = name, kind = className }
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return out
+    end
+
+    local function buildArgs(spec)
+        -- Приоритет: режим из настроек старта, затем общий modeName.
+        local modeValue = spec.mode
+        if modeValue == nil or modeValue == "" or modeValue == "Normal" then
+            modeValue = Config.places.modeName or modeValue or "Normal"
+        end
+        local peopleValue = spec.players or 1
+        local args = {}
+        for _, piece in ipairs(spec.args or {}) do
+            local text = tostring(piece)
+            if text == "{mode}" then
+                args[#args + 1] = modeValue
+            elseif text == "{players}" then
+                args[#args + 1] = peopleValue
+            elseif text == "{modeLower}" then
+                args[#args + 1] = lower(modeValue)
+            elseif text ~= "" then
+                local number = tonumber(text)
+                args[#args + 1] = number or text
+            end
+        end
+        return args
+    end
+
+    -- Отправить ремут старта. Возвращает: true/false, пояснение.
+    function self.startViaRemote()
+        local spec = Config.places.startRemote or {}
+        if spec.enabled == false then
+            return false, "ремут выключен в настройках"
+        end
+        local remotes = self.findStartRemotes()
+        if #remotes == 0 then
+            return false, "ремут старта не найден"
+        end
+        local args = buildArgs(spec)
+        local chosen = remotes[1]
+        local sendMode = spec.kind or "FireServer"
+        local ok, err = pcall(function()
+            if chosen.kind == "RemoteFunction" or sendMode == "InvokeServer" then
+                chosen.object:InvokeServer(table.unpack(args))
+            else
+                chosen.object:FireServer(table.unpack(args))
+            end
+        end)
+        if not ok then
+            return false, "ремут " .. tostring(chosen.name) .. ": " .. tostring(err)
+        end
+        Util.log("отправил ремут старта: %s (%s)", tostring(chosen.name), tostring(sendMode))
+        return true, "Ремут " .. tostring(chosen.name)
+    end
+
+    --------------------------------------------------------------------------
     -- Прямой телепорт на место игры (если сервер не хочет запускать матч)
     --------------------------------------------------------------------------
     function self.teleportToGame()
@@ -415,6 +538,20 @@ Lobby.new = function(env)
         -- независимо от того, что думает detect() (в TDS место одно и то же).
         self.invalidateButtons()
 
+        local spec = Config.places.startRemote or {}
+        local remoteFirst = spec.enabled ~= false and spec.beforeButtons ~= false
+        local remoteTried = false
+
+        -- 0) Ремуты старта — до кнопок (TDS открывает матч именно ими).
+        if remoteFirst then
+            local sent, why = self.startViaRemote()
+            remoteTried = true
+            if sent then
+                return true, why
+            end
+            Util.log("ремут старта не сработал: %s", tostring(why))
+        end
+
         -- 1) Режим (Normal по умолчанию) — до нажатия Play.
         if options.selectMode ~= false then
             local mode, modeEntry = self.findModeButton()
@@ -434,7 +571,15 @@ Lobby.new = function(env)
             return true, "Нажал «Play»"
         end
 
-        -- 3) Кнопки Play нет — возможно, мы уже в матче и нужен «Готов».
+        -- 3) Если ремут не пробовали — пробуем сейчас.
+        if not remoteTried then
+            local sent, why = self.startViaRemote()
+            if sent then
+                return true, why
+            end
+        end
+
+        -- 4) Кнопки Play нет — возможно, мы уже в матче и нужен «Готов».
         local ready, readyEntry = self.findReadyButton()
         if ready and options.pressReady ~= false then
             buttonPressed(ready)
@@ -443,7 +588,7 @@ Lobby.new = function(env)
             return true, "Нажал «готов»"
         end
 
-        -- 4) Ничего не нашли — прямой телепорт на место игры.
+        -- 5) Ничего не нашли — прямой телепорт на место игры.
         if options.allowTeleport ~= false then
             local ok, reason = self.teleportToGame()
             if ok then
@@ -451,7 +596,7 @@ Lobby.new = function(env)
             end
             return false, reason
         end
-        return false, "кнопка «Play» не найдена"
+        return false, "ни ремут, ни кнопка «Play» не найдены"
     end
 
     -- Что видно игроку: пригодится в диагностике.

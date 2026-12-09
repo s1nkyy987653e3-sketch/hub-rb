@@ -258,7 +258,7 @@ SettingsUI.new = function(env)
 
         -- АВТО-ЗАГРУЗКА -------------------------------------------------------
         local placeCard = widgets.card(scroll, {
-            Size = UDim2.new(1, 0, 0, 340),
+            Size = UDim2.new(1, 0, 0, 420),
             Position = UDim2.new(0, 0, 0, 658),
         })
         cardTitle("АВТО-ЗАГРУЗКА И МЕСТО", 8)
@@ -384,10 +384,83 @@ SettingsUI.new = function(env)
             Position = UDim2.new(0, 12, 0, 238),
             TextSize = 10,
         })
+        -- Вход через ремут -----------------------------------------------------
+        widgets.label(placeCard, "Ремует старта матча (пусто = искать сам)", {
+            Size = UDim2.new(1, -24, 0, 12),
+            Position = UDim2.new(0, 12, 0, 300),
+            TextColor3 = theme.muted,
+            TextSize = 10,
+        })
+        local remoteField = widgets.textBox(placeCard, "StartGame", {
+            Size = UDim2.new(0.5, -18, 0, 24),
+            Position = UDim2.new(0, 12, 0, 314),
+            Text = (ctx.config.places.startRemote or {}).name or "",
+        })
+        remoteField.FocusLost:Connect(function()
+            ctx.config.places.startRemote = ctx.config.places.startRemote or {}
+            ctx.config.places.startRemote.name = tostring(remoteField.Text):gsub("^%s+", ""):gsub("%s+$", "")
+            ctx.saveConfig()
+        end)
+        local sendRemote = widgets.button(placeCard, "Отправить ремут", {
+            BackgroundColor3 = theme.accent,
+            Size = UDim2.new(0.5, -18, 0, 24),
+            Position = UDim2.new(0.5, 6, 0, 314),
+            TextSize = 10,
+        })
+        sendRemote.MouseButton1Click:Connect(function()
+            local ok, reason = ctx.lobby.startViaRemote()
+            if ok then
+                ctx.notify(tostring(reason), "success")
+            else
+                ctx.notify("Не удалось: " .. tostring(reason), "error")
+            end
+        end)
+        widgets.label(placeCard, "Игроков в матче", {
+            Size = UDim2.new(0.5, -18, 0, 12),
+            Position = UDim2.new(0, 12, 0, 342),
+            TextColor3 = theme.muted,
+            TextSize = 10,
+        })
+        local playersField = widgets.textBox(placeCard, "1", {
+            Size = UDim2.new(0.5, -18, 0, 24),
+            Position = UDim2.new(0, 12, 0, 356),
+            Text = tostring((ctx.config.places.startRemote or {}).players or 1),
+        })
+        playersField.FocusLost:Connect(function()
+            local value = math.floor(Util.parseNumberText(playersField.Text))
+            ctx.config.places.startRemote = ctx.config.places.startRemote or {}
+            ctx.config.places.startRemote.players = math.max(1, math.min(8, value or 1))
+            playersField.Text = tostring(ctx.config.places.startRemote.players)
+            ctx.saveConfig()
+        end)
+        local findRemotes = widgets.button(placeCard, "Найти ремуты старта", {
+            BackgroundColor3 = theme.panelAlt,
+            Size = UDim2.new(0.5, -18, 0, 24),
+            Position = UDim2.new(0.5, 6, 0, 356),
+            TextSize = 10,
+        })
+        findRemotes.MouseButton1Click:Connect(function()
+            local ok, remotes = pcall(function()
+                return ctx.lobby.findStartRemotes()
+            end)
+            if not ok or not remotes or #remotes == 0 then
+                ctx.notify("Ремуты не найдены — впиши имя вручную", "warn")
+                return
+            end
+            local lines = {}
+            for index, item in ipairs(remotes) do
+                if index > 10 then
+                    break
+                end
+                lines[#lines + 1] = string.format("%s (%s)", item.name, item.kind)
+            end
+            self.showScan(ctx, { numbers = {}, remotes = {}, hud = {} }, lines)
+        end)
+
         local compat = widgets.button(placeCard, "Совместимость экзекьютора", {
             BackgroundColor3 = theme.panelAlt,
             Size = UDim2.new(1, -24, 0, 24),
-            Position = UDim2.new(0, 12, 0, 272),
+            Position = UDim2.new(0, 12, 0, 386),
             TextSize = 10,
         })
         compat.MouseButton1Click:Connect(function()
@@ -414,7 +487,7 @@ SettingsUI.new = function(env)
         -- ДАННЫЕ --------------------------------------------------------------
         local dataCard = widgets.card(scroll, {
             Size = UDim2.new(1, 0, 0, 140),
-            Position = UDim2.new(0, 0, 0, 1008),
+            Position = UDim2.new(0, 0, 0, 1088),
         })
         cardTitle("ДАННЫЕ", 8)
         self.refs.accountRow = widgets.label(dataCard, "аккаунт: —", {
@@ -456,7 +529,7 @@ SettingsUI.new = function(env)
             TextSize = 10,
         })
 
-        scroll.CanvasSize = UDim2.new(0, 0, 0, 1164)
+        scroll.CanvasSize = UDim2.new(0, 0, 0, 1244)
         return scroll
     end
 
