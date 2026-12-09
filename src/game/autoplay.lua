@@ -24,6 +24,11 @@ AutoPlay.new = function(env)
         if not force and now - self.lastAttempt < (Config.autoplay.cooldown or 6) then
             return false, "слишком рано"
         end
+        -- После успешного нажатия не спамим (в том числе когда жмут кнопку
+        -- несколько раз подряд): даём игре 4 секунды на реакцию.
+        if self.lastSuccess and now - self.lastSuccess < 4 then
+            return true, self.lastReason or "уже нажал"
+        end
         self.lastAttempt = now
         self.attempts = self.attempts + 1
         local lobby = rawget(env, "lobby")
@@ -38,6 +43,8 @@ AutoPlay.new = function(env)
             allowTeleport = force and true or false,
         })
         if ok then
+            self.lastSuccess = now
+            self.lastReason = reason
             return true, reason
         end
         return false, reason or "кнопка не найдена"

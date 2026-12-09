@@ -940,6 +940,83 @@ T.test("хаб сообщает, какие способы клика досту
     assert(caps.virtualInput ~= nil, "VirtualInputManager проверен")
 end)
 
+-- Главная причина «не телепортирует в матч»: у TDS лобби и матч — одно и то же
+-- место (3260590327). Хаб считал, что мы уже в игре, и не нажимал Play.
+T.test("в лобби TDS (то же место, что и матч) хаб нажимает Play", function()
+    local api = bootRelease({ placeId = 3260590327, gameName = "Tower Defense Simulator" })
+    local hub = api.hub
+    local play = Mock.newInstance("TextButton", "PlayButton")
+    play.Text = "Play"
+    play.Parent = Mock.playerGui
+    rawset(play, "AbsolutePosition", Vector2.new(100, 100))
+    rawset(play, "AbsoluteSize", Vector2.new(200, 40))
+    local pressed = false
+    play.MouseButton1Click:Connect(function()
+        pressed = true
+    end)
+    Mock.absoluteGui = { play }
+
+    assert(hub.lobby.detect() == "lobby", "место определяется как лобби: " .. hub.lobby.detect())
+    local ok, reason = hub.lobby.enterGame({ selectMode = true, pressReady = true, allowTeleport = false })
+    Mock.absoluteGui = {}
+    assert(pressed, "Play нажат (" .. tostring(reason) .. ")")
+    assert(ok, "вход выполнен: " .. tostring(reason))
+    assert(tostring(reason):find("Play"), "сообщение про Play: " .. tostring(reason))
+end)
+
+T.test("без кнопки Play место считается матчем", function()
+    local api = bootRelease({ placeId = 3260590327, gameName = "Tower Defense Simulator" })
+    assert(api.hub.lobby.detect() == "game", "в матче нет кнопки Play: " .. api.hub.lobby.detect())
+end)
+
+T.test("кнопка «Играть сейчас» реально жмёт Play в лобби TDS", function()
+    local api = bootRelease({ placeId = 3260590327, gameName = "Tower Defense Simulator" })
+    local hub = api.hub
+    local play = Mock.newInstance("TextButton", "PlayButton")
+    play.Text = "Play"
+    play.Parent = Mock.playerGui
+    rawset(play, "AbsolutePosition", Vector2.new(100, 100))
+    rawset(play, "AbsoluteSize", Vector2.new(200, 40))
+    local pressed = false
+    play.MouseButton1Click:Connect(function()
+        pressed = true
+    end)
+    Mock.absoluteGui = { play }
+
+    hub.window.showTab("farm")
+    local button = nil
+    for _, node in ipairs(hub.window.pages.farm:GetDescendants()) do
+        if node.ClassName == "TextButton" and node.Text == "Играть сейчас" then
+            button = node
+        end
+    end
+    assert(button, "кнопка есть")
+    button.MouseButton1Click:MockFire()
+    Mock.absoluteGui = {}
+    assert(pressed, "Play нажат из интерфейса хаба")
+end)
+
+T.test("повторное «Играть сейчас» не спамит бесконечно", function()
+    local api = bootRelease({ placeId = 3260590327, gameName = "Tower Defense Simulator" })
+    local hub = api.hub
+    local play = Mock.newInstance("TextButton", "PlayButton")
+    play.Text = "Play"
+    play.Parent = Mock.playerGui
+    rawset(play, "AbsolutePosition", Vector2.new(100, 100))
+    rawset(play, "AbsoluteSize", Vector2.new(200, 40))
+    local count = 0
+    play.MouseButton1Click:Connect(function()
+        count = count + 1
+    end)
+    Mock.absoluteGui = { play }
+
+    hub.autoplay.tryPlay(true)
+    hub.autoplay.tryPlay(true)
+    hub.autoplay.tryPlay(true)
+    Mock.absoluteGui = {}
+    assert(count == 1, "Play нажат один раз за серию: " .. count)
+end)
+
 -- Запуск ---------------------------------------------------------------------
 local failed = 0
 out("\n== Дымовой тест (мок Roblox) ==")

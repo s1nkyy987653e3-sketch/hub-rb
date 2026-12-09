@@ -56,7 +56,10 @@ function Config.defaults()
         places = {
             -- PlaceId лобби и самой игры. Оставь 0, чтобы определять по ключевым словам.
             lobbyPlaceIds = { 0 },
-            gamePlaceIds = { 3260590327 },
+            gamePlaceIds = { 0 },
+            -- Места, где лобби и матч — ОДНО И ТО ЖЕ место (TDS). Тут нельзя
+            -- различать по PlaceId или названию: смотрим на кнопки игры.
+            samePlaceIds = { 3260590327 },
             -- Ключевые слова: если в названии места они есть — это лобби / игра.
             lobbyKeywords = { "lobby", "hub", "menu", "lounge" },
             gameKeywords = { "tds", "tower", "defense", "match", "wave" },

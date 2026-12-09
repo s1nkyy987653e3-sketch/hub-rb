@@ -59,10 +59,19 @@ Lobby.new = function(env)
         elseif rules.forceMode == "lobby" then
             return "lobby"
         end
-        if Util.contains(rules.lobbyPlaceIds, placeId) then
+        if Util.contains(rules.lobbyPlaceIds, placeId) and not Util.contains(rules.samePlaceIds, placeId) then
             return "lobby"
         end
-        if Util.contains(rules.gamePlaceIds, placeId) then
+        if Util.contains(rules.gamePlaceIds, placeId) and not Util.contains(rules.samePlaceIds, placeId) then
+            return "game"
+        end
+        -- TDS и подобные игры: лобби и матч — одно место. Различаем по тому,
+        -- есть ли на экране кнопка «Play» (значит, мы в лобби).
+        if Util.contains(rules.samePlaceIds, placeId) then
+            local play = self.findPlayButton()
+            if play then
+                return "lobby"
+            end
             return "game"
         end
         if matchesAny(name, rules.lobbyKeywords) then
@@ -154,8 +163,23 @@ Lobby.new = function(env)
         return (not ok) or value ~= false
     end
 
+    local buttonCache = nil
+    local buttonCacheAt = 0
+
+    -- Сбросить кэш кнопок (после клика интерфейс игры меняется, а также
+    -- когда тест/игра подменяет кнопки между вызовами).
+    function self.invalidateButtons()
+        buttonCache = nil
+        buttonCacheAt = 0
+    end
+
     -- Все видимые кнопки PlayerGui с их подписями.
-    function self.listButtons()
+    function self.listButtons(force)
+        local now = Util.now()
+        if not force and buttonCache and now - buttonCacheAt < 1.5 then
+            return buttonCache
+        end
+        buttonCacheAt = now
         local gameApi = api()
         if not gameApi then
             return {}
@@ -187,6 +211,7 @@ Lobby.new = function(env)
                 }
             end
         end
+        buttonCache = out
         return out
     end
 
@@ -386,23 +411,17 @@ Lobby.new = function(env)
     -- Возвращает: true/false, текстовое пояснение для уведомления.
     function self.enterGame(options)
         options = options or {}
-        local kind = self.detect()
-        if kind == "game" then
-            local ready, readyEntry = self.findReadyButton()
-            if ready and options.pressReady ~= false then
-                buttonPressed(ready)
-                Util.log("нажал «готов»: %s", tostring(readyEntry and readyEntry.text or ""))
-                return true, "Нажал «готов»"
-            end
-            return false, "Уже в матче"
-        end
+        -- Порядок именно такой: если на экране есть «Play» — мы в лобби,
+        -- независимо от того, что думает detect() (в TDS место одно и то же).
+        self.invalidateButtons()
 
-        -- 1) Режим (Normal по умолчанию).
+        -- 1) Режим (Normal по умолчанию) — до нажатия Play.
         if options.selectMode ~= false then
             local mode, modeEntry = self.findModeButton()
             if mode then
                 buttonPressed(mode)
                 Util.log("выбрал режим: %s", tostring(modeEntry and modeEntry.text or ""))
+                self.invalidateButtons()
             end
         end
 
@@ -411,10 +430,20 @@ Lobby.new = function(env)
         if play then
             buttonPressed(play)
             Util.log("нажал «Play»: %s", tostring(playEntry and playEntry.text or ""))
+            self.invalidateButtons()
             return true, "Нажал «Play»"
         end
 
-        -- 3) Кнопки нет — пробуем прямой телепорт.
+        -- 3) Кнопки Play нет — возможно, мы уже в матче и нужен «Готов».
+        local ready, readyEntry = self.findReadyButton()
+        if ready and options.pressReady ~= false then
+            buttonPressed(ready)
+            Util.log("нажал «готов»: %s", tostring(readyEntry and readyEntry.text or ""))
+            self.invalidateButtons()
+            return true, "Нажал «готов»"
+        end
+
+        -- 4) Ничего не нашли — прямой телепорт на место игры.
         if options.allowTeleport ~= false then
             local ok, reason = self.teleportToGame()
             if ok then

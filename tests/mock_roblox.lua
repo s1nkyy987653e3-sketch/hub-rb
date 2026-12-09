@@ -189,6 +189,9 @@ InstanceMeta.__index = function(self, key)
     if raw ~= nil then
         return raw
     end
+    if key == "Parent" then
+        return rawget(self, "_parent")
+    end
     local method = InstanceMethods[key]
     if method then
         return method
@@ -238,19 +241,30 @@ InstanceMeta.__newindex = function(self, key, value)
             tostring(key), tostring(rawget(self, "ClassName"))), 2)
     end
     if key == "Parent" then
-        local old = rawget(self, "Parent")
-        if old and old._children then
-            for index, child in ipairs(old._children) do
-                if child == self then
-                    table.remove(old._children, index)
-                    break
+        -- ВАЖНО: в Lua __newindex срабатывает только когда ключа ещё нет в
+        -- таблице. Поэтому Parent храним НЕ в самой таблице (иначе повторные
+        -- присваивания, включая nil, проходили бы мимо этой логики и «удалённые»
+        -- объекты оставались в дереве — из-за этого тесты видели фантомные кнопки).
+        local old = rawget(self, "_parent")
+        if old ~= nil then
+            local children = rawget(old, "_children")
+            if children then
+                for index = #children, 1, -1 do
+                    if children[index] == self then
+                        table.remove(children, index)
+                    end
                 end
             end
         end
-        rawset(self, "Parent", value)
-        if value and rawget(value, "_children") then
-            table.insert(value._children, self)
+        if value == nil then
+            rawset(self, "_parent", nil)
+            return
         end
+        rawset(self, "_parent", value)
+        if rawget(value, "_children") == nil then
+            rawset(value, "_children", {})
+        end
+        table.insert(rawget(value, "_children"), self)
         return
     end
     rawset(self, key, value)
@@ -280,7 +294,6 @@ function Mock.newInstance(className, name)
         Name = name or className,
         _children = {},
         _signals = {},
-        Parent = nil,
     }
     return setmetatable(instance, InstanceMeta)
 end
