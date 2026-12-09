@@ -1,0 +1,33 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Установка lupa
+        run: pip install lupa
+
+      - name: Сборка релиза
+        run: python build.py
+
+      - name: Тесты
+        run: python tests/run.py
+
+      - name: Проверка, что релиз закоммичен
+        run: |
+          git diff --exit-code -- release/TDSHub.lua || {
+            echo "release/TDSHub.lua устарел — запусти python3 build.py";
+            exit 1;
+          }

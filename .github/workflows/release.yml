@@ -1,0 +1,44 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Установка lupa
+        run: pip install lupa
+
+      - name: Сборка
+        run: python build.py
+
+      - name: Тесты
+        run: python tests/run.py
+
+      - name: Публикация релиза
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_REF_TYPE}" != "tag" ]; then
+            TAG="manual-$(date +%Y%m%d-%H%M%S)"
+          fi
+          NOTES="$(sed -n '1,40p' CHANGELOG.md 2>/dev/null || echo 'TDS Hub release')"
+          gh release create "$TAG" release/TDSHub.lua \
+            --title "TDS Hub $TAG" \
+            --notes "$NOTES" || \
+          gh release upload "$TAG" release/TDSHub.lua --clobber
