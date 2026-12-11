@@ -1099,6 +1099,76 @@ T.test("кнопка «Отправить ремут» в настройках �
     assert(called, "ремут отправлен из интерфейса")
 end)
 
+-- Мы не знаем имя ремута TDS, поэтому хаб должен сам найти рабочий.
+T.test("автопоиск ремута находит рабочий и сохраняет его", function()
+    local api = bootRelease({ placeId = 3260590327, gameName = "Tower Defense Simulator" })
+    local hub = api.hub
+    local folder = Mock.newInstance("Folder", "Remotes")
+    folder.Parent = game:GetService("ReplicatedStorage")
+    local buy = Mock.newInstance("RemoteEvent", "BuyItem")
+    buy.Parent = folder
+    local start = Mock.newInstance("RemoteEvent", "StartGame")
+    start.Parent = folder
+    -- настоящий старт принимает (режим, игроки) и начинает телепорт
+    rawset(start, "OnFireServer", function(mode, players)
+        if type(mode) == "string" and type(players) == "number" then
+            game.PlaceId = 112233445
+        end
+    end)
+
+    local ok, info = hub.lobby.autoFindStart()
+    assert(ok, "рабочий ремут найден: " .. tostring(info))
+    assert(hub.config.places.startRemote.name == "StartGame", "имя сохранено: " .. tostring(hub.config.places.startRemote.name))
+    assert(hub.config.places.startRemote.args[1] == "Normal", "аргумент режима сохранён")
+    assert(hub.config.places.startRemote.args[2] == "{players}",
+        "аргумент игроков сохранён шаблоном: " .. tostring(hub.config.places.startRemote.args[2]))
+    -- и при повторной отправке это снова число
+    local sent = nil
+    rawset(start, "OnFireServer", function(mode, players)
+        sent = { mode, players }
+    end)
+    hub.lobby.startViaRemote()
+    assert(sent and sent[2] == 1, "на сервер уходит число игроков: " .. tostring(sent and sent[2]))
+end)
+
+T.test("автопоиск не считает рабочим ремут без телепорта", function()
+    local api = bootRelease({ placeId = 3260590327, gameName = "Tower Defense Simulator" })
+    local hub = api.hub
+    local folder = Mock.newInstance("Folder", "Remotes")
+    folder.Parent = game:GetService("ReplicatedStorage")
+    local start = Mock.newInstance("RemoteEvent", "StartGame")
+    start.Parent = folder
+    -- ничего не делает
+    local ok, info = hub.lobby.autoFindStart()
+    assert(not ok, "ложный ремут не принят: " .. tostring(info))
+    assert(hub.config.places.startRemote.name == "", "конфиг не испорчен")
+end)
+
+T.test("кнопка «Подобрать ремут автоматически» в настройках работает", function()
+    local api = bootRelease({ placeId = 3260590327, gameName = "Tower Defense Simulator" })
+    local hub = api.hub
+    local folder = Mock.newInstance("Folder", "Remotes")
+    folder.Parent = game:GetService("ReplicatedStorage")
+    local start = Mock.newInstance("RemoteEvent", "StartGame")
+    start.Parent = folder
+    rawset(start, "OnFireServer", function(mode, players)
+        if type(mode) == "string" and type(players) == "number" then
+            game.PlaceId = 99887766
+        end
+    end)
+    hub.window.showTab("settings")
+    local button = nil
+    for _, node in ipairs(hub.window.pages.settings:GetDescendants()) do
+        if node.ClassName == "TextButton" and node.Text == "Подобрать ремут автоматически" then
+            button = node
+        end
+    end
+    assert(button, "кнопка есть")
+    button.MouseButton1Click:MockFire()
+    assert(hub.config.places.startRemote.name == "StartGame",
+        "ремут найден из интерфейса: " .. tostring(hub.config.places.startRemote.name))
+end)
+
 -- Запуск ---------------------------------------------------------------------
 local failed = 0
 out("\n== Дымовой тест (мок Roblox) ==")

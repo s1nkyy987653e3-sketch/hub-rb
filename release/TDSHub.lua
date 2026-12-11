@@ -1,5 +1,5 @@
 --[[
-  TDS Hub  v1.4.0
+  TDS Hub  v1.5.0
   ------------------------------------------------------------------
   Хабы для Tower Defense Simulator: авто-загрузка после телепорта,
   живой баланс монет/гемов, статистика фарма и менеджер заказов.
@@ -127,7 +127,7 @@ MODULE_DEFS['version'] = function(require)
 local Info = {}
 
 Info.name = "TDS Hub"
-Info.version = "1.4.0"
+Info.version = "1.5.0"
 Info.repo = "s1nkyy987653e3-sketch/hub-rb"
 Info.url = "https://raw.githubusercontent.com/s1nkyy987653e3-sketch/hub-rb/main/release/TDSHub.lua"
 Info.channel = "main"
@@ -3073,18 +3073,192 @@ Lobby.new = function(env)
         local args = buildArgs(spec)
         local chosen = remotes[1]
         local sendMode = spec.kind or "FireServer"
-        local ok, err = pcall(function()
-            if chosen.kind == "RemoteFunction" or sendMode == "InvokeServer" then
+        local ok, err
+        if chosen.kind == "RemoteFunction" or sendMode == "InvokeServer" then
+            ok, err = pcall(function()
                 chosen.object:InvokeServer(table.unpack(args))
-            else
-                chosen.object:FireServer(table.unpack(args))
-            end
-        end)
+            end)
+        else
+            ok, err = self.fireRemote(chosen.object, args)
+        end
         if not ok then
             return false, "ремут " .. tostring(chosen.name) .. ": " .. tostring(err)
         end
         Util.log("отправил ремут старта: %s (%s)", tostring(chosen.name), tostring(sendMode))
         return true, "Ремут " .. tostring(chosen.name)
+    end
+
+    --------------------------------------------------------------------------
+    -- Автопоиск рабочего ремута
+    --
+    -- Мы не знаем, как именно TDS называет ремут старта и какие аргументы ждёт.
+    -- Поэтому перебираем кандидатов и определяем успех по факту: сервер начинает
+    -- телепорт (PlaceId игры / Team / CFrame персонажа меняются) или просто
+    -- меняется JobId. Найденный ремут сохраняется в настройки.
+    --------------------------------------------------------------------------
+    -- Признак того, что сервер начал телепорт: сменилось место, JobId, команда
+    -- или персонаж уехал. Возвращает таблицу «снимок до» и функцию проверки.
+    local function teleportSnapshot()
+        local gameApi = api()
+        if not gameApi then
+            return nil
+        end
+        local player = gameApi.localPlayer()
+        local snap = { place = gameApi.placeId(), jobs = nil, team = nil, position = nil }
+        pcall(function()
+            snap.jobs = game.JobId
+        end)
+        pcall(function()
+            snap.team = player and player.Team
+        end)
+        pcall(function()
+            local character = player and player.Character
+            local root = character and character:FindFirstChild("HumanoidRootPart")
+            snap.position = root and root.Position
+        end)
+        return snap
+    end
+
+    local function teleportChanged(snap)
+        if not snap then
+            return false
+        end
+        local gameApi = api()
+        if not gameApi then
+            return false
+        end
+        if gameApi.placeId() ~= snap.place then
+            return true
+        end
+        local player = gameApi.localPlayer()
+        local changed = false
+        pcall(function()
+            if game.JobId ~= snap.jobs then
+                changed = true
+            end
+        end)
+        pcall(function()
+            if player and player.Team ~= snap.team then
+                changed = true
+            end
+            local character = player and player.Character
+            local root = character and character:FindFirstChild("HumanoidRootPart")
+            if root and snap.position and not changed then
+                if (root.Position - snap.position).Magnitude > 40 then
+                    changed = true
+                end
+            end
+        end)
+        return changed
+    end
+
+    -- Ждём начала телепорта указанное время. Работает и без task.wait
+    -- (в некоторых экзекьюторах его нет) — тогда просто опрашиваем мгновенно.
+    local function watchTeleport(seconds)
+        local snap = teleportSnapshot()
+        if teleportChanged(snap) then
+            return true
+        end
+        local deadline = os.clock() + (seconds or 2)
+        local yield = (type(task) == "table" and task.wait) or wait
+        while os.clock() < deadline do
+            local stepped = pcall(yield, 0.2)
+            if teleportChanged(snap) then
+                return true
+            end
+            if not stepped then
+                break
+            end
+        end
+        return teleportChanged(snap)
+    end
+
+    function self.fireRemote(remote, args)
+        if remote == nil then
+            return false, "нет ремута"
+        end
+        local data = args or {}
+        local ok, err = pcall(function()
+            local className = remote.ClassName
+            if className == "RemoteFunction" then
+                remote:InvokeServer(table.unpack(data))
+            else
+                remote:FireServer(table.unpack(data))
+            end
+        end)
+        return ok, err
+    end
+
+    -- Запомнить рабочий ремут в конфиг. Числа храним шаблоном {players},
+    -- чтобы при следующей отправке тип остался числом, а строка — строкой.
+    function self.rememberStart(name, args, people)
+        local spec = Config.places.startRemote or {}
+        spec.enabled = true
+        spec.name = name
+        spec.mode = args[1]
+        spec.players = (type(args[2]) == "number" and args[2]) or people or 1
+        local names = {}
+        for _, piece in ipairs(args) do
+            if type(piece) == "number" then
+                names[#names + 1] = "{players}"
+            else
+                names[#names + 1] = tostring(piece)
+            end
+        end
+        spec.args = names
+        Config.places.startRemote = spec
+        Util.log("рабочий ремут: %s (%s)", tostring(name), table.concat(names, ", "))
+        return name .. " (" .. table.concat(names, ", ") .. ")"
+    end
+
+    -- Перебрать ремуты + варианты аргументов и найти тот, после которого
+    -- начинается телепорт. Результат сохраняется в конфиг.
+    function self.autoFindStart(progress)
+        local remotes = self.findStartRemotes()
+        if #remotes == 0 then
+            return false, "ремутов старта не найдено"
+        end
+        local spec = Config.places.startRemote or {}
+        local modeValue = spec.mode or Config.places.modeName or "Normal"
+        local people = spec.players or 1
+
+        -- Варианты аргументов: разные игры ждут разное.
+        local variants = {
+            { modeValue, people },
+            { modeValue, people, 1 },
+            { modeValue },
+            { people },
+            { modeValue, people, 1, 1 },
+            { lower(modeValue), people },
+            {},
+        }
+
+        local total = #remotes * #variants
+        local tried = 0
+        Util.log("автопоиск ремута: кандидатов %d, вариантов аргументов %d", #remotes, #variants)
+        for _, remote in ipairs(remotes) do
+            for _, args in ipairs(variants) do
+                tried = tried + 1
+                if progress then
+                    pcall(progress, tried, total, remote.name)
+                end
+                local snap = teleportSnapshot()
+                local ok, err = self.fireRemote(remote.object, args)
+                local immediate = teleportChanged(snap)
+                Util.log("  %s(%s) -> %s immediate=%s", tostring(remote.name), tostring(#args),
+                    tostring(ok) .. " " .. tostring(err), tostring(immediate))
+                if immediate then
+                    return true, self.rememberStart(remote.name, args, people)
+                end
+                if ok then
+                    local started = watchTeleport(1.5)
+                    if started then
+                        return true, self.rememberStart(remote.name, args, people)
+                    end
+                end
+            end
+        end
+        return false, string.format("проверил %d вариантов — телепорт не начался", tried)
     end
 
     --------------------------------------------------------------------------
@@ -5503,7 +5677,7 @@ SettingsUI.new = function(env)
 
         -- АВТО-ЗАГРУЗКА -------------------------------------------------------
         local placeCard = widgets.card(scroll, {
-            Size = UDim2.new(1, 0, 0, 420),
+            Size = UDim2.new(1, 0, 0, 452),
             Position = UDim2.new(0, 0, 0, 658),
         })
         cardTitle("АВТО-ЗАГРУЗКА И МЕСТО", 8)
@@ -5684,6 +5858,33 @@ SettingsUI.new = function(env)
             Position = UDim2.new(0.5, 6, 0, 356),
             TextSize = 10,
         })
+        local autoFind = widgets.button(placeCard, "Подобрать ремут автоматически", {
+            BackgroundColor3 = Color3.fromRGB(28, 88, 52),
+            Size = UDim2.new(1, -24, 0, 26),
+            Position = UDim2.new(0, 12, 0, 414),
+            TextSize = 10,
+        })
+        autoFind.MouseButton1Click:Connect(function()
+            ctx.notify("Перебираю ремуты, это ~30 секунд…", "info")
+            local startedAt = os.clock()
+            local ok, worked, info = pcall(function()
+                return ctx.lobby.autoFindStart(function(index, total, name)
+                    if index % 5 == 0 or index == total then
+                        ctx.notify(string.format("Проверяю %d/%d: %s", index, total, tostring(name)), "info")
+                    end
+                end)
+            end)
+            if not ok then
+                ctx.notify("Ошибка автопоиска: " .. tostring(reason), "error")
+                return
+            end
+            if worked then
+                ctx.saveConfig(true)
+                ctx.notify("Рабочий ремут: " .. tostring(info), "success")
+            else
+                ctx.notify("Не нашёл рабочий ремут (" .. string.format("%.0f сек", os.clock() - startedAt) .. ")", "warn")
+            end
+        end)
         findRemotes.MouseButton1Click:Connect(function()
             local ok, remotes = pcall(function()
                 return ctx.lobby.findStartRemotes()
@@ -5732,7 +5933,7 @@ SettingsUI.new = function(env)
         -- ДАННЫЕ --------------------------------------------------------------
         local dataCard = widgets.card(scroll, {
             Size = UDim2.new(1, 0, 0, 140),
-            Position = UDim2.new(0, 0, 0, 1088),
+            Position = UDim2.new(0, 0, 0, 1120),
         })
         cardTitle("ДАННЫЕ", 8)
         self.refs.accountRow = widgets.label(dataCard, "аккаунт: —", {
@@ -5774,7 +5975,7 @@ SettingsUI.new = function(env)
             TextSize = 10,
         })
 
-        scroll.CanvasSize = UDim2.new(0, 0, 0, 1244)
+        scroll.CanvasSize = UDim2.new(0, 0, 0, 1276)
         return scroll
     end
 

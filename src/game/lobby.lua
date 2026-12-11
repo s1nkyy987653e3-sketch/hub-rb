@@ -485,18 +485,192 @@ Lobby.new = function(env)
         local args = buildArgs(spec)
         local chosen = remotes[1]
         local sendMode = spec.kind or "FireServer"
-        local ok, err = pcall(function()
-            if chosen.kind == "RemoteFunction" or sendMode == "InvokeServer" then
+        local ok, err
+        if chosen.kind == "RemoteFunction" or sendMode == "InvokeServer" then
+            ok, err = pcall(function()
                 chosen.object:InvokeServer(table.unpack(args))
-            else
-                chosen.object:FireServer(table.unpack(args))
-            end
-        end)
+            end)
+        else
+            ok, err = self.fireRemote(chosen.object, args)
+        end
         if not ok then
             return false, "ремут " .. tostring(chosen.name) .. ": " .. tostring(err)
         end
         Util.log("отправил ремут старта: %s (%s)", tostring(chosen.name), tostring(sendMode))
         return true, "Ремут " .. tostring(chosen.name)
+    end
+
+    --------------------------------------------------------------------------
+    -- Автопоиск рабочего ремута
+    --
+    -- Мы не знаем, как именно TDS называет ремут старта и какие аргументы ждёт.
+    -- Поэтому перебираем кандидатов и определяем успех по факту: сервер начинает
+    -- телепорт (PlaceId игры / Team / CFrame персонажа меняются) или просто
+    -- меняется JobId. Найденный ремут сохраняется в настройки.
+    --------------------------------------------------------------------------
+    -- Признак того, что сервер начал телепорт: сменилось место, JobId, команда
+    -- или персонаж уехал. Возвращает таблицу «снимок до» и функцию проверки.
+    local function teleportSnapshot()
+        local gameApi = api()
+        if not gameApi then
+            return nil
+        end
+        local player = gameApi.localPlayer()
+        local snap = { place = gameApi.placeId(), jobs = nil, team = nil, position = nil }
+        pcall(function()
+            snap.jobs = game.JobId
+        end)
+        pcall(function()
+            snap.team = player and player.Team
+        end)
+        pcall(function()
+            local character = player and player.Character
+            local root = character and character:FindFirstChild("HumanoidRootPart")
+            snap.position = root and root.Position
+        end)
+        return snap
+    end
+
+    local function teleportChanged(snap)
+        if not snap then
+            return false
+        end
+        local gameApi = api()
+        if not gameApi then
+            return false
+        end
+        if gameApi.placeId() ~= snap.place then
+            return true
+        end
+        local player = gameApi.localPlayer()
+        local changed = false
+        pcall(function()
+            if game.JobId ~= snap.jobs then
+                changed = true
+            end
+        end)
+        pcall(function()
+            if player and player.Team ~= snap.team then
+                changed = true
+            end
+            local character = player and player.Character
+            local root = character and character:FindFirstChild("HumanoidRootPart")
+            if root and snap.position and not changed then
+                if (root.Position - snap.position).Magnitude > 40 then
+                    changed = true
+                end
+            end
+        end)
+        return changed
+    end
+
+    -- Ждём начала телепорта указанное время. Работает и без task.wait
+    -- (в некоторых экзекьюторах его нет) — тогда просто опрашиваем мгновенно.
+    local function watchTeleport(seconds)
+        local snap = teleportSnapshot()
+        if teleportChanged(snap) then
+            return true
+        end
+        local deadline = os.clock() + (seconds or 2)
+        local yield = (type(task) == "table" and task.wait) or wait
+        while os.clock() < deadline do
+            local stepped = pcall(yield, 0.2)
+            if teleportChanged(snap) then
+                return true
+            end
+            if not stepped then
+                break
+            end
+        end
+        return teleportChanged(snap)
+    end
+
+    function self.fireRemote(remote, args)
+        if remote == nil then
+            return false, "нет ремута"
+        end
+        local data = args or {}
+        local ok, err = pcall(function()
+            local className = remote.ClassName
+            if className == "RemoteFunction" then
+                remote:InvokeServer(table.unpack(data))
+            else
+                remote:FireServer(table.unpack(data))
+            end
+        end)
+        return ok, err
+    end
+
+    -- Запомнить рабочий ремут в конфиг. Числа храним шаблоном {players},
+    -- чтобы при следующей отправке тип остался числом, а строка — строкой.
+    function self.rememberStart(name, args, people)
+        local spec = Config.places.startRemote or {}
+        spec.enabled = true
+        spec.name = name
+        spec.mode = args[1]
+        spec.players = (type(args[2]) == "number" and args[2]) or people or 1
+        local names = {}
+        for _, piece in ipairs(args) do
+            if type(piece) == "number" then
+                names[#names + 1] = "{players}"
+            else
+                names[#names + 1] = tostring(piece)
+            end
+        end
+        spec.args = names
+        Config.places.startRemote = spec
+        Util.log("рабочий ремут: %s (%s)", tostring(name), table.concat(names, ", "))
+        return name .. " (" .. table.concat(names, ", ") .. ")"
+    end
+
+    -- Перебрать ремуты + варианты аргументов и найти тот, после которого
+    -- начинается телепорт. Результат сохраняется в конфиг.
+    function self.autoFindStart(progress)
+        local remotes = self.findStartRemotes()
+        if #remotes == 0 then
+            return false, "ремутов старта не найдено"
+        end
+        local spec = Config.places.startRemote or {}
+        local modeValue = spec.mode or Config.places.modeName or "Normal"
+        local people = spec.players or 1
+
+        -- Варианты аргументов: разные игры ждут разное.
+        local variants = {
+            { modeValue, people },
+            { modeValue, people, 1 },
+            { modeValue },
+            { people },
+            { modeValue, people, 1, 1 },
+            { lower(modeValue), people },
+            {},
+        }
+
+        local total = #remotes * #variants
+        local tried = 0
+        Util.log("автопоиск ремута: кандидатов %d, вариантов аргументов %d", #remotes, #variants)
+        for _, remote in ipairs(remotes) do
+            for _, args in ipairs(variants) do
+                tried = tried + 1
+                if progress then
+                    pcall(progress, tried, total, remote.name)
+                end
+                local snap = teleportSnapshot()
+                local ok, err = self.fireRemote(remote.object, args)
+                local immediate = teleportChanged(snap)
+                Util.log("  %s(%s) -> %s immediate=%s", tostring(remote.name), tostring(#args),
+                    tostring(ok) .. " " .. tostring(err), tostring(immediate))
+                if immediate then
+                    return true, self.rememberStart(remote.name, args, people)
+                end
+                if ok then
+                    local started = watchTeleport(1.5)
+                    if started then
+                        return true, self.rememberStart(remote.name, args, people)
+                    end
+                end
+            end
+        end
+        return false, string.format("проверил %d вариантов — телепорт не начался", tried)
     end
 
     --------------------------------------------------------------------------

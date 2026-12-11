@@ -258,7 +258,7 @@ SettingsUI.new = function(env)
 
         -- АВТО-ЗАГРУЗКА -------------------------------------------------------
         local placeCard = widgets.card(scroll, {
-            Size = UDim2.new(1, 0, 0, 420),
+            Size = UDim2.new(1, 0, 0, 452),
             Position = UDim2.new(0, 0, 0, 658),
         })
         cardTitle("АВТО-ЗАГРУЗКА И МЕСТО", 8)
@@ -439,6 +439,33 @@ SettingsUI.new = function(env)
             Position = UDim2.new(0.5, 6, 0, 356),
             TextSize = 10,
         })
+        local autoFind = widgets.button(placeCard, "Подобрать ремут автоматически", {
+            BackgroundColor3 = Color3.fromRGB(28, 88, 52),
+            Size = UDim2.new(1, -24, 0, 26),
+            Position = UDim2.new(0, 12, 0, 414),
+            TextSize = 10,
+        })
+        autoFind.MouseButton1Click:Connect(function()
+            ctx.notify("Перебираю ремуты, это ~30 секунд…", "info")
+            local startedAt = os.clock()
+            local ok, worked, info = pcall(function()
+                return ctx.lobby.autoFindStart(function(index, total, name)
+                    if index % 5 == 0 or index == total then
+                        ctx.notify(string.format("Проверяю %d/%d: %s", index, total, tostring(name)), "info")
+                    end
+                end)
+            end)
+            if not ok then
+                ctx.notify("Ошибка автопоиска: " .. tostring(reason), "error")
+                return
+            end
+            if worked then
+                ctx.saveConfig(true)
+                ctx.notify("Рабочий ремут: " .. tostring(info), "success")
+            else
+                ctx.notify("Не нашёл рабочий ремут (" .. string.format("%.0f сек", os.clock() - startedAt) .. ")", "warn")
+            end
+        end)
         findRemotes.MouseButton1Click:Connect(function()
             local ok, remotes = pcall(function()
                 return ctx.lobby.findStartRemotes()
@@ -487,7 +514,7 @@ SettingsUI.new = function(env)
         -- ДАННЫЕ --------------------------------------------------------------
         local dataCard = widgets.card(scroll, {
             Size = UDim2.new(1, 0, 0, 140),
-            Position = UDim2.new(0, 0, 0, 1088),
+            Position = UDim2.new(0, 0, 0, 1120),
         })
         cardTitle("ДАННЫЕ", 8)
         self.refs.accountRow = widgets.label(dataCard, "аккаунт: —", {
@@ -529,7 +556,7 @@ SettingsUI.new = function(env)
             TextSize = 10,
         })
 
-        scroll.CanvasSize = UDim2.new(0, 0, 0, 1244)
+        scroll.CanvasSize = UDim2.new(0, 0, 0, 1276)
         return scroll
     end
 
