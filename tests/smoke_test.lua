@@ -1183,6 +1183,33 @@ T.test("ремут не попадает в список дважды (PlayerGui
     assert(count == 1, "StartGame один раз в списке: " .. tostring(count))
 end)
 
+-- TDS не афиширует имя ремута: оно может быть вообще не похоже на «start».
+-- Тогда автопоиск должен пройти по всем ремутам (кроме покупок).
+T.test("автопоиск находит ремут со «слепым» именем", function()
+    local api = bootRelease({ placeId = 3260590327, gameName = "Tower Defense Simulator" })
+    local hub = api.hub
+    local folder = Mock.newInstance("Folder", "Net")
+    folder.Parent = game:GetService("ReplicatedStorage")
+    local odd = Mock.newInstance("RemoteEvent", "Sig_Zx9")
+    odd.Parent = folder
+    local buy = Mock.newInstance("RemoteEvent", "BuyZx9")
+    buy.Parent = folder
+    local bought = false
+    rawset(buy, "OnFireServer", function()
+        bought = true
+    end)
+    rawset(odd, "OnFireServer", function(mode, players)
+        if type(mode) == "string" and type(players) == "number" then
+            game.PlaceId = 42424242
+        end
+    end)
+    local ok, info = hub.lobby.autoFindStart()
+    assert(ok, "нашёл рабочий ремут: " .. tostring(info))
+    assert(hub.config.places.startRemote.name == "Sig_Zx9",
+        "запомнил «слепой» ремут: " .. tostring(hub.config.places.startRemote.name))
+    assert(not bought, "покупку не трогали")
+end)
+
 T.test("автопоиск не трогает ремуты покупок и наград", function()
     local api = bootRelease({ placeId = 3260590327, gameName = "Tower Defense Simulator" })
     local hub = api.hub

@@ -3001,7 +3001,10 @@ Lobby.new = function(env)
     end
 
     -- Найти ремут старта: ReplicatedStorage и PlayerGui.
-    function self.findStartRemotes()
+    -- opts.all = true — брать все ремуты (кроме покупок и наград): нужен, когда
+    -- имя старта вообще не похоже на «start/play» и поиск по словам пуст.
+    function self.findStartRemotes(opts)
+        opts = opts or {}
         local out = {}
         local seen = {}
         local gameApi = api()
@@ -3038,7 +3041,9 @@ Lobby.new = function(env)
                         end)
                         if fineName then
                             local matched = false
-                            if wanted ~= "" then
+                            if opts.all then
+                                matched = not hasWord(name, BLOCK_WORDS)
+                            elseif wanted ~= "" then
                                 matched = lower(name) == wanted or lower(name):find(wanted, 1, true) ~= nil
                             else
                                 matched = looksLikeStart(name)
@@ -3257,9 +3262,9 @@ Lobby.new = function(env)
 
     -- Перебрать ремуты + варианты аргументов и найти тот, после которого
     -- начинается телепорт. Результат сохраняется в конфиг.
-    function self.autoFindStart(progress)
+    function self.autoFindStart(progress, opts)
         local remotes = self.findStartRemotes()
-        if #remotes == 0 then
+        if #remotes == 0 and (opts and opts.broad == false) then
             return false, "ремутов старта не найдено"
         end
         local spec = Config.places.startRemote or {}
@@ -3298,6 +3303,40 @@ Lobby.new = function(env)
                     local started = watchTeleport(1.5)
                     if started then
                         return true, self.rememberStart(remote.name, args, people)
+                    end
+                end
+            end
+        end
+        -- Второй проход: имя старта может быть совсем другим (TDS его не
+        -- афиширует). Тогда перебираем все ремуты, кроме покупок, но только с
+        -- самыми вероятными аргументами — чтобы не тянуть минуты.
+        if not opts or opts.broad ~= false then
+            local all = self.findStartRemotes({ all = true })
+            local quick = {
+                { modeValue, people },
+                { modeValue },
+                { lower(modeValue), people },
+            }
+            local capped = 0
+            for _, remote in ipairs(all) do
+                local already = false
+                for _, known in ipairs(remotes) do
+                    if known.object == remote.object then
+                        already = true
+                    end
+                end
+                if not already and capped < 15 then
+                    capped = capped + 1
+                    for _, args in ipairs(quick) do
+                        tried = tried + 1
+                        if progress then
+                            pcall(progress, tried, math.max(total, tried), remote.name)
+                        end
+                        local snap = teleportSnapshot()
+                        local ok = self.fireRemote(remote.object, args)
+                        if ok and (teleportChanged(snap) or watchTeleport(1.2)) then
+                            return true, self.rememberStart(remote.name, args, people)
+                        end
                     end
                 end
             end
