@@ -5865,7 +5865,7 @@ SettingsUI.new = function(env)
             TextSize = 10,
         })
         autoFind.MouseButton1Click:Connect(function()
-            ctx.notify("Перебираю ремуты, это ~30 секунд…", "info")
+            ctx.notify("Перебираю ремуты, это ~30 секунд...", "info")
             local startedAt = os.clock()
             local ok, worked, info = pcall(function()
                 return ctx.lobby.autoFindStart(function(index, total, name)
@@ -5875,7 +5875,7 @@ SettingsUI.new = function(env)
                 end)
             end)
             if not ok then
-                ctx.notify("Ошибка автопоиска: " .. tostring(reason), "error")
+                ctx.notify("Ошибка автопоиска: " .. tostring(info), "error")
                 return
             end
             if worked then
