@@ -1026,6 +1026,36 @@ T.test("если ремут дал телепорт, Play не нажимает�
     assert(tostring(reason):find("Ремут"), "сообщение про ремут: " .. tostring(reason))
 end)
 
+-- В TDS матч часто стартует в том же сервере: Place ID не меняется, поэтому
+-- единственный честный признак — пропала кнопка Play.
+T.test("ремут, после которого в лобби пропала кнопка Play, считается рабочим", function()
+    local api = bootRelease({ placeId = 3260590327, gameName = "Tower Defense Simulator" })
+    local hub = api.hub
+    local play = Mock.newInstance("TextButton", "PlayButton")
+    play.Text = "Play"
+    play.Parent = Mock.playerGui
+    rawset(play, "AbsolutePosition", Vector2.new(100, 100))
+    rawset(play, "AbsoluteSize", Vector2.new(200, 40))
+    Mock.absoluteGui = { play }
+
+    local folder = Mock.newInstance("Folder", "Remotes")
+    folder.Parent = game:GetService("ReplicatedStorage")
+    local start = Mock.newInstance("RemoteEvent", "StartGame")
+    start.Parent = folder
+    rawset(start, "OnFireServer", function(mode, players)
+        if type(mode) == "string" and type(players) == "number" then
+            play.Parent = nil
+            Mock.absoluteGui = {}
+        end
+    end)
+
+    local ok, reason = hub.lobby.enterGame({ selectMode = true, pressReady = true, allowTeleport = false })
+    Mock.absoluteGui = {}
+    assert(ok, "вход выполнен: " .. tostring(reason))
+    assert(tostring(reason):find("Ремут"), "матч открыл ремут, а не кнопка: " .. tostring(reason))
+    assert(hub.config.places.startRemote.name == "StartGame", "рабочий ремут запомнился")
+end)
+
 T.test("без кнопки Play место считается матчем", function()
     local api = bootRelease({ placeId = 3260590327, gameName = "Tower Defense Simulator" })
     assert(api.hub.lobby.detect() == "game", "в матче нет кнопки Play: " .. api.hub.lobby.detect())
