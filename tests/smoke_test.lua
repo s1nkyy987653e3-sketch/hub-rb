@@ -1164,9 +1164,17 @@ T.test("кнопка «Подобрать ремут автоматически�
         end
     end
     assert(button, "кнопка есть")
+    local notes = {}
+    local notify = hub.ctx and hub.ctx.notify
+    hub.ctx.notify = function(text) notes[#notes + 1] = tostring(text) end
     button.MouseButton1Click:MockFire()
+    hub.ctx.notify = notify
     assert(hub.config.places.startRemote.name == "StartGame",
         "ремут найден из интерфейса: " .. tostring(hub.config.places.startRemote.name))
+    -- успешный автопоиск не должен ругаться ошибкой
+    for _, text in ipairs(notes) do
+        assert(not text:find("Ошибка"), "неожиданное сообщение: " .. text)
+    end
 end)
 
 -- Запуск ---------------------------------------------------------------------
