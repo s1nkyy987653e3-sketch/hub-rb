@@ -26,7 +26,10 @@ AutoPlay.new = function(env)
         end
         -- После успешного нажатия не спамим (в том числе когда жмут кнопку
         -- несколько раз подряд): даём игре 4 секунды на реакцию.
-        if self.lastSuccess and now - self.lastSuccess < 4 then
+        -- Важно: после Play матч может так и не начаться (в TDS клик по Play
+        -- не всегда открывает матч), поэтому блокировка короткая и, если
+        -- телепорта нет, следующий заход снова пробует ремут.
+        if self.lastSuccess and now - self.lastSuccess < 2 then
             return true, self.lastReason or "уже нажал"
         end
         self.lastAttempt = now

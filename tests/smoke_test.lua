@@ -964,6 +964,68 @@ T.test("в лобби TDS (то же место, что и матч) хаб на
     assert(tostring(reason):find("Play"), "сообщение про Play: " .. tostring(reason))
 end)
 
+-- Ремует отправлен, но сервер матч не открыл — хаб не должен стоять на месте:
+-- пробует кнопку Play, а не сообщает «вход выполнен».
+T.test("если ремут не дал телепорт, хаб всё равно жмёт Play", function()
+    local api = bootRelease({ placeId = 3260590327, gameName = "Tower Defense Simulator" })
+    local hub = api.hub
+    local folder = Mock.newInstance("Folder", "Remotes")
+    folder.Parent = game:GetService("ReplicatedStorage")
+    local start = Mock.newInstance("RemoteEvent", "StartGame")
+    start.Parent = folder
+    local fired = 0
+    rawset(start, "OnFireServer", function()
+        fired = fired + 1
+    end)
+    local play = Mock.newInstance("TextButton", "PlayButton")
+    play.Text = "Play"
+    play.Parent = Mock.playerGui
+    rawset(play, "AbsolutePosition", Vector2.new(100, 100))
+    rawset(play, "AbsoluteSize", Vector2.new(200, 40))
+    local pressed = false
+    play.MouseButton1Click:Connect(function()
+        pressed = true
+    end)
+    Mock.absoluteGui = { play }
+
+    local ok, reason = hub.lobby.enterGame({ selectMode = true, pressReady = true, allowTeleport = false })
+    Mock.absoluteGui = {}
+    assert(fired >= 1, "ремут пробовали")
+    assert(ok and pressed, "Play нажат после неудачного ремута: " .. tostring(reason))
+    assert(tostring(reason):find("Play"), "сообщение про Play: " .. tostring(reason))
+end)
+
+-- А если ремут реально открыл матч, второй раз Play жать не нужно.
+T.test("если ремут дал телепорт, Play не нажимается", function()
+    local api = bootRelease({ placeId = 3260590327, gameName = "Tower Defense Simulator" })
+    local hub = api.hub
+    local folder = Mock.newInstance("Folder", "Remotes")
+    folder.Parent = game:GetService("ReplicatedStorage")
+    local start = Mock.newInstance("RemoteEvent", "StartGame")
+    start.Parent = folder
+    rawset(start, "OnFireServer", function(mode, players)
+        if type(mode) == "string" and type(players) == "number" then
+            game.PlaceId = 55566677
+        end
+    end)
+    local play = Mock.newInstance("TextButton", "PlayButton")
+    play.Text = "Play"
+    play.Parent = Mock.playerGui
+    rawset(play, "AbsolutePosition", Vector2.new(100, 100))
+    rawset(play, "AbsoluteSize", Vector2.new(200, 40))
+    local pressed = false
+    play.MouseButton1Click:Connect(function()
+        pressed = true
+    end)
+    Mock.absoluteGui = { play }
+
+    local ok, reason = hub.lobby.enterGame({ selectMode = true, pressReady = true, allowTeleport = false })
+    Mock.absoluteGui = {}
+    assert(ok, "вход выполнен: " .. tostring(reason))
+    assert(not pressed, "Play не нажат, матч уже открылся ремутом")
+    assert(tostring(reason):find("Ремут"), "сообщение про ремут: " .. tostring(reason))
+end)
+
 T.test("без кнопки Play место считается матчем", function()
     local api = bootRelease({ placeId = 3260590327, gameName = "Tower Defense Simulator" })
     assert(api.hub.lobby.detect() == "game", "в матче нет кнопки Play: " .. api.hub.lobby.detect())
@@ -983,6 +1045,19 @@ T.test("кнопка «Играть сейчас» реально жмёт Play 
     end)
     Mock.absoluteGui = { play }
 
+    -- Как в настоящем TDS: клик по Play ничего не делает, матч открывает ремут.
+    local folder = Mock.newInstance("Folder", "Remotes")
+    folder.Parent = game:GetService("ReplicatedStorage")
+    local start = Mock.newInstance("RemoteEvent", "StartGame")
+    start.Parent = folder
+    local jumped = false
+    rawset(start, "OnFireServer", function(mode, players)
+        if type(mode) == "string" and type(players) == "number" then
+            jumped = true
+            game.PlaceId = 77889900
+        end
+    end)
+
     hub.window.showTab("farm")
     local button = nil
     for _, node in ipairs(hub.window.pages.farm:GetDescendants()) do
@@ -993,7 +1068,9 @@ T.test("кнопка «Играть сейчас» реально жмёт Play 
     assert(button, "кнопка есть")
     button.MouseButton1Click:MockFire()
     Mock.absoluteGui = {}
-    assert(pressed, "Play нажат из интерфейса хаба")
+    assert(jumped, "матч открылся ремутом после «Играть сейчас»")
+    assert(hub.config.places.startRemote.name == "StartGame",
+        "рабочий ремут запомнился: " .. tostring(hub.config.places.startRemote.name))
 end)
 
 T.test("повторное «Играть сейчас» не спамит бесконечно", function()
@@ -1057,6 +1134,48 @@ T.test("вход через ремут ищется по смыслу, если 
     assert(#found >= 2, "нашлись стартовые ремуты: " .. table.concat(names, ","))
     for _, item in ipairs(found) do
         assert(item.name ~= "BuyItem", "покупка не считается стартом")
+    end
+end)
+
+T.test("ремут не попадает в список дважды (PlayerGui у игрока и отдельно)", function()
+    local api = bootRelease({})
+    local hub = api.hub
+    local gui = Mock.playerGui
+    local inner = Mock.newInstance("RemoteEvent", "StartGame")
+    inner.Parent = gui
+    local found = hub.lobby.findStartRemotes()
+    local count = 0
+    for _, item in ipairs(found) do
+        if item.name == "StartGame" then
+            count = count + 1
+        end
+    end
+    assert(count == 1, "StartGame один раз в списке: " .. tostring(count))
+end)
+
+T.test("автопоиск не трогает ремуты покупок и наград", function()
+    local api = bootRelease({ placeId = 3260590327, gameName = "Tower Defense Simulator" })
+    local hub = api.hub
+    local folder = Mock.newInstance("Folder", "Shop")
+    folder.Parent = game:GetService("ReplicatedStorage")
+    local risky = {}
+    for _, name in ipairs({ "BuyGamePass", "PurchaseCrate", "ClaimGameReward", "SpinGame" }) do
+        local remote = Mock.newInstance("RemoteEvent", name)
+        remote.Parent = folder
+        risky[#risky + 1] = remote
+    end
+    local touched = nil
+    for _, remote in ipairs(risky) do
+        rawset(remote, "OnFireServer", function()
+            touched = remote.Name
+        end)
+    end
+    hub.lobby.autoFindStart()
+    assert(touched == nil, "автопоиск не отправил покупку: " .. tostring(touched))
+    local found = hub.lobby.findStartRemotes()
+    for _, item in ipairs(found) do
+        assert(item.name ~= "BuyGamePass" and item.name ~= "ClaimGameReward"
+            and item.name ~= "SpinGame", "покупка в кандидатах: " .. item.name)
     end
 end)
 

@@ -2971,11 +2971,21 @@ Lobby.new = function(env)
     -- количеством игроков. Поэтому сначала пробуем ремут, а кнопки — как запасной
     -- вариант.
     --------------------------------------------------------------------------
-    local START_WORDS = { "start", "play", "match", "join", "queue", "ready", "begin", "game" }
+    local START_WORDS = {
+        "start", "play", "match", "join", "queue", "ready", "begin", "game",
+        "teleport", "lobby", "solo", "difficulty", "launch", "spawn", "vote",
+    }
 
-    local function looksLikeStart(name)
+    -- Покупки и награды трогать нельзя: их отправка списывает валюту или выдаёт
+    -- предмет. Такие ремуты автопоиск пропускает.
+    local BLOCK_WORDS = {
+        "buy", "purchase", "shop", "robux", "crate", "trade", "sell", "reward",
+        "claim", "spin", "gift", "daily", "premium",
+    }
+
+    local function hasWord(name, words)
         local lowered = lower(name)
-        for _, word in ipairs(START_WORDS) do
+        for _, word in ipairs(words) do
             if lowered:find(word, 1, true) then
                 return true
             end
@@ -2983,9 +2993,17 @@ Lobby.new = function(env)
         return false
     end
 
+    local function looksLikeStart(name)
+        if hasWord(name, BLOCK_WORDS) then
+            return false
+        end
+        return hasWord(name, START_WORDS)
+    end
+
     -- Найти ремут старта: ReplicatedStorage и PlayerGui.
     function self.findStartRemotes()
         local out = {}
+        local seen = {}
         local gameApi = api()
         if not gameApi then
             return out
@@ -3025,7 +3043,10 @@ Lobby.new = function(env)
                             else
                                 matched = looksLikeStart(name)
                             end
-                            if matched then
+                            -- PlayerGui лежит и у игрока, и сам по себе —
+                            -- без этого один ремут попадал в список дважды.
+                            if matched and not seen[instance] then
+                                seen[instance] = true
                                 out[#out + 1] = { object = instance, name = name, kind = className }
                             end
                         end
@@ -3085,6 +3106,12 @@ Lobby.new = function(env)
             return false, "ремут " .. tostring(chosen.name) .. ": " .. tostring(err)
         end
         Util.log("отправил ремут старта: %s (%s)", tostring(chosen.name), tostring(sendMode))
+        -- Если имя не было задано, запоминаем найденное: дальше не нужно
+        -- каждый раз искать ремут по смыслу.
+        if tostring(spec.name or "") == "" then
+            spec.name = chosen.name
+            Config.places.startRemote = spec
+        end
         return true, "Ремут " .. tostring(chosen.name)
     end
 
@@ -3305,13 +3332,23 @@ Lobby.new = function(env)
         local remoteTried = false
 
         -- 0) Ремуты старта — до кнопок (TDS открывает матч именно ими).
+        -- Отправка ремута сама по себе не ошибка, поэтому проверяем, начался
+        -- ли телепорт: если нет — идём дальше по кнопкам, а не стоим на месте.
         if remoteFirst then
+            local snap = teleportSnapshot()
             local sent, why = self.startViaRemote()
             remoteTried = true
             if sent then
-                return true, why
+                if options.verifyRemote == false or teleportChanged(snap) then
+                    return true, why
+                end
+                if watchTeleport(1.2) then
+                    return true, why
+                end
+                Util.log("ремут отправлен, но телепорт не начался — пробую кнопки")
+            else
+                Util.log("ремут старта не сработал: %s", tostring(why))
             end
-            Util.log("ремут старта не сработал: %s", tostring(why))
         end
 
         -- 1) Режим (Normal по умолчанию) — до нажатия Play.
@@ -3560,7 +3597,10 @@ AutoPlay.new = function(env)
         end
         -- После успешного нажатия не спамим (в том числе когда жмут кнопку
         -- несколько раз подряд): даём игре 4 секунды на реакцию.
-        if self.lastSuccess and now - self.lastSuccess < 4 then
+        -- Важно: после Play матч может так и не начаться (в TDS клик по Play
+        -- не всегда открывает матч), поэтому блокировка короткая и, если
+        -- телепорта нет, следующий заход снова пробует ремут.
+        if self.lastSuccess and now - self.lastSuccess < 2 then
             return true, self.lastReason or "уже нажал"
         end
         self.lastAttempt = now
