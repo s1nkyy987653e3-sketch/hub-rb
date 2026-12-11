@@ -543,7 +543,16 @@ Lobby.new = function(env)
             return nil
         end
         local player = gameApi.localPlayer()
-        local snap = { place = gameApi.placeId(), jobs = nil, team = nil, position = nil }
+        -- Помимо места/JobId смотрим на интерфейс: в TDS матч может начаться
+        -- в том же сервере, и тогда единственный признак — пропала кнопка
+        -- «Play» и появилась «Готов».
+        local snap = {
+            place = gameApi.placeId(),
+            jobs = nil,
+            team = nil,
+            position = nil,
+            lobby = (self.findPlayButton() ~= nil),
+        }
         pcall(function()
             snap.jobs = game.JobId
         end)
@@ -568,6 +577,14 @@ Lobby.new = function(env)
         end
         if gameApi.placeId() ~= snap.place then
             return true
+        end
+        -- Были в лобби (видна кнопка Play) — и она пропала: матч открылся.
+        -- Кэш кнопок сбрасываем, иначе видим уже удалённую кнопку.
+        if snap.lobby then
+            self.invalidateButtons()
+            if not self.findPlayButton() then
+                return true
+            end
         end
         local player = gameApi.localPlayer()
         local changed = false
